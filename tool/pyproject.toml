@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kerbtap"
-version = "0.5.0"
-description = "Install a governance scaffold into a git repository and generate an AI SDLC Evidence Pack from its own systems."
+version = "0.5.1"
+description = "The delivery discipline of a senior engineering team, installed into Claude Code."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"

@@ -57,10 +57,10 @@ def _hits(files: list[Path], pattern: re.Pattern[str]) -> list[str]:
 def test_package_is_kerbtap():
     meta = tomllib.loads((TOOL_DIR / "pyproject.toml").read_text(encoding="utf-8"))
     assert meta["project"]["name"] == "kerbtap"
-    assert meta["project"]["version"] == "0.5.0"
+    assert meta["project"]["version"] == "0.5.1"
     assert meta["project"]["scripts"] == {"kerbtap": "kerbtap.cli:main"}
     assert any(dep.startswith("setuptools") for dep in meta["project"]["optional-dependencies"]["dev"])
-    assert kerbtap.__version__ == "0.5.0"
+    assert kerbtap.__version__ == "0.5.1"
     assert not (TOOL_DIR / "governor").exists()
 
 
@@ -72,7 +72,7 @@ def test_package_wheel_installs_the_kerbtap_command(tmp_path):
         capture_output=True, text=True,
     )
     assert built.returncode == 0, f"the wheel did not build (is setuptools installed?):\n{built.stdout[-800:]}\n{built.stderr[-800:]}"
-    wheel = next(wheels.glob("kerbtap-0.5.0-*.whl"))
+    wheel = next(wheels.glob("kerbtap-0.5.1-*.whl"))
     with zipfile.ZipFile(wheel) as archive:
         names = archive.namelist()
         metadata = archive.read(next(n for n in names if n.endswith(".dist-info/METADATA"))).decode()
@@ -92,7 +92,7 @@ def test_package_wheel_installs_the_kerbtap_command(tmp_path):
     assert installed.returncode == 0, installed.stderr[-800:]
     ran = subprocess.run([str(bindir / "kerbtap"), "--version"], capture_output=True, text=True, env=clean)
     assert ran.returncode == 0, ran.stderr
-    assert "0.5.0" in ran.stdout
+    assert "0.5.1" in ran.stdout
     assert not list(bindir.glob("governor*"))
 
 
