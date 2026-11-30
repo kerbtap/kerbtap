@@ -108,6 +108,8 @@ TRACKED_PATH_PREFIXES = ("docs/deliverables/",)
 # the JSON would otherwise change every derived figure in the most-scrutinised
 # deliverable with no adversarial review. str.endswith accepts a tuple.
 TRACKED_SUFFIXES = (".md", ".json")
+# Exact repository-relative paths that are never on the surface (living logs).
+EXCLUDED_PATHS = ()
 
 
 def _record_ungated_verb(record_dir: str, repo_dir: str, verb: str) -> None:
@@ -136,6 +138,8 @@ def _on_surface(path: str) -> bool:
     A suffix match AND a prefix match. A non-empty prefix matches by ``startswith``; the
     member ``""`` matches every path that does not start with ``.``.
     """
+    if path in EXCLUDED_PATHS:
+        return False
     if not path.endswith(TRACKED_SUFFIXES):
         return False
     if "" in TRACKED_PATH_PREFIXES and not path.startswith("."):

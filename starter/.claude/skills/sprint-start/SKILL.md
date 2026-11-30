@@ -40,7 +40,7 @@ context are stale by default (`feedback_verify_before_asserting`).
 
 <!-- TODO: adapt for <PROJECT> — board bullet is issue-tracker-MCP-specific (cloud/workspace ID, project key, sprint-container field). Replace with your tracker, or drop if no sprint board. -->
 - **Live board** — reuse the `/wrap-up` board queries (your tracker's MCP, `cloudId`/workspace `<YOUR_CLOUD_ID>`, project `<KEY>`): sprint contents, orphan Subtasks under Done parents, `sprint-NN` label vs sprint-container field mismatches, carried-over Done issues. **Scope to the target sprint:** if argument `N` was given, query `sprint = "Sprint N"` (by name) and the `sprint-NN` label (`feedback_tracker_sprint_container_required` — container is source of truth, label is query convenience); otherwise `sprint in openSprints()`.
-- **Repo** — `git status` + `git branch -avv` (full reconciliation, not `--short`; `feedback_status_means_full_repo_state`), `git log --oneline -5`, latest `docs/decisions/log.md` entry.
+- **Repo** — `git status` + `git branch -avv` (full reconciliation, not `--short`; `feedback_status_means_full_repo_state`), `git log --oneline -5`, latest `docs/decision-log.md` entry.
 - Surface every hygiene issue (carry-over candidates, orphans, mismatches) and **stop for <OWNER>'s call** — do not auto-move tickets (`feedback_decision_authority`).
 
 State facts only after the commands confirm them.
@@ -119,7 +119,7 @@ grouped-commit discipline). Across tickets:
   evidence. Done = reviewed code landed + tests verified + state files updated
   + board matches reality (`feedback_done_definition`) — never on intent.
 - Reconcile the tracker board to actual progress (the `/wrap-up` Step 2 patterns).
-- Append a dated entry to `docs/decisions/log.md`.
+- Append a dated entry to `docs/decision-log.md`. When only `docs/decisions/log.md` exists, first run `git mv docs/decisions/log.md docs/decision-log.md`.
 
 ---
 

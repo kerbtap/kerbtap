@@ -4,11 +4,9 @@
 the file's reason to exist, so ``init`` never writes over one. What it writes instead is a
 *brief*: the kerbtap-owned block, plus the rules a merge has to respect.
 
-The merge itself is done by the model, because the repository kerbtap installs into is by
-definition running Claude Code, and placing a gate procedure where a document's own logic
-says it belongs is exactly the judgement a parser does not have. What a model must not be
-trusted with is the silent loss of someone's prose, so the proposal is gated before it
-lands:
+The merge is deterministic: ``replace_block`` replaces the block between its markers, or
+appends it. The proposal is gated before it lands, so a malformed file is refused rather
+than rewritten:
 
 * every heading of the original still exists;
 * every paragraph of the original still exists, whitespace-normalized;
@@ -23,8 +21,6 @@ from __future__ import annotations
 
 import re
 import shutil
-import subprocess
-import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -50,7 +46,6 @@ DEFAULT_MODEL = "claude-sonnet-5"
 DEFAULT_TIMEOUT = 300
 
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+\S.*$", re.MULTILINE)
-_FENCE_RE = re.compile(r"```[a-zA-Z0-9_-]*\n(.*?)```", re.DOTALL)
 
 
 class MergeError(Exception):
@@ -147,7 +142,7 @@ def verify_merge(original: str, proposal: str, block: str) -> MergeCheck:
     if not proposal.strip():
         return MergeCheck(False, ["the proposal is empty"])
 
-    if BRIEF_SENTINEL in proposal:
+    if BRIEF_SENTINEL in proposal and BRIEF_SENTINEL not in original:
         failures.append("the proposal contains the merge brief itself, not a merged document")
 
     body = block_body(proposal)
@@ -215,56 +210,6 @@ def merge_brief(repo_name: str, original: str, block: str) -> str:
     )
 
 
-def extract_document(output: str) -> str:
-    """The merged document from a model's reply.
-
-    A fenced block is taken when the reply is wrapped in one — the common shape — and the
-    largest such block wins, since a merged ``CLAUDE.md`` dwarfs any example inside it.
-    """
-    fences = _FENCE_RE.findall(output)
-    if fences:
-        return max(fences, key=len).strip("\n")
-    return output.strip("\n")
-
-
-def claude_available() -> bool:
-    return shutil.which("claude") is not None
-
-
-# `claude -p` is an agent, not a text transform: given a merge brief in a repository it
-# will happily edit CLAUDE.md itself, outside this module's verification and backup. It did
-# exactly that the first time this ran. The merge therefore runs with an empty tool
-# allowlist, with anything that would prompt denied outright, and from an empty scratch
-# directory rather than the repository.
-NO_TOOLS_ARGS = ("--allowed-tools", "", "--permission-prompts", "none")
-
-
-def run_claude(brief: str, cwd: Path, model: str = DEFAULT_MODEL, timeout: int = DEFAULT_TIMEOUT) -> str:
-    """Ask the local Claude Code CLI for the merged document, with no tools of any kind.
-
-    ``cwd`` is ignored deliberately: the model is run in a scratch directory so that a
-    proposal is the only thing it can produce.
-    """
-    if not claude_available():
-        raise MergeError("the `claude` CLI is not on PATH — nothing was written")
-    with tempfile.TemporaryDirectory(prefix="governor-merge-") as scratch:
-        try:
-            completed = subprocess.run(
-                ["claude", "-p", "--model", model, *NO_TOOLS_ARGS],
-                input=brief,
-                cwd=scratch,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-            )
-        except subprocess.TimeoutExpired as exc:  # pragma: no cover - timing dependent
-            raise MergeError(f"the merge timed out after {timeout}s") from exc
-    if completed.returncode != 0:
-        detail = (completed.stderr or completed.stdout or "").strip().splitlines()
-        raise MergeError(f"`claude -p` exited {completed.returncode}: {detail[-1] if detail else 'no output'}")
-    return extract_document(completed.stdout)
-
-
 @dataclass
 class MergeResult:
     """What ``merge_claude_md`` did, for the caller to report."""
@@ -296,14 +241,11 @@ def merge_claude_md(
     repo: Path,
     block: str,
     *,
-    model: str = DEFAULT_MODEL,
-    timeout: int = DEFAULT_TIMEOUT,
     apply: bool = True,
-    runner=run_claude,
 ) -> MergeResult:
-    """Merge ``block`` into ``repo/CLAUDE.md`` through the model, gated by ``verify_merge``.
+    """Insert ``block`` into ``repo/CLAUDE.md`` with ``replace_block``, gated by ``verify_merge``.
 
-    ``runner`` is injected so the gate can be tested without a model call.
+    No model call: the block replaces the span between its markers, or is appended.
     """
     target = repo / "CLAUDE.md"
     if not target.is_file():
@@ -319,16 +261,7 @@ def merge_claude_md(
     brief = merge_brief(repo.name, original, block)
     result.pending_path = write_pending(repo, brief)
 
-    proposal = runner(brief, repo, model, timeout)
-
-    # Defence in depth against the runner being an agent rather than a transform: if the
-    # file moved under us, this process is no longer the only writer and its backup would
-    # preserve the wrong bytes.
-    if target.read_text(encoding="utf-8") != original:
-        raise MergeError(
-            f"{target} changed while the merge was running — the merge tool wrote to it directly. "
-            "Nothing further was written; inspect the file and its git history."
-        )
+    proposal = replace_block(original, block)
 
     check = verify_merge(original, proposal, block)
     result.check = check

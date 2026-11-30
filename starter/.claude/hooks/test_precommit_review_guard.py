@@ -63,6 +63,10 @@ CASES = [
     ("bypass prefix after && → silent", ["docs/deliverables/market-sizing.md"], "git add -A && PROJECT_REVIEWED=1 PROJECT_REVIEWED_REASON=x git commit -m wip", False),
     ("bypass prefix on non-commit segment → deny", ["docs/deliverables/market-sizing.md"], "PROJECT_REVIEWED=1 git status; git commit -m wip", True),
     ("second assignment between bypass and git → silent", ["docs/deliverables/market-sizing.md"], "PROJECT_REVIEWED=1 PROJECT_REVIEWED_REASON=x GIT_AUTHOR_NAME=x git commit -m wip", False),
+    ("rtk git commit, no bypass → deny", ["docs/deliverables/market-sizing.md"], "rtk git commit -m wip", True),
+    ("bypass prefix before unknown wrapper → deny", ["docs/deliverables/market-sizing.md"], "PROJECT_REVIEWED=1 PROJECT_REVIEWED_REASON=x foo git commit -m wip", True),
+    ("bypass prefix on rtk non-git segment → deny", ["docs/deliverables/market-sizing.md"], "PROJECT_REVIEWED=1 PROJECT_REVIEWED_REASON=x rtk ls; git commit -m wip", True),
+    ("bypass token quoted in rtk commit message → deny", ["docs/deliverables/market-sizing.md"], 'rtk git commit -m "PROJECT_REVIEWED=1"', True),
     # Git's own options sit between `git` and the subcommand, so a substring
     # match for "git commit" never sees these. Each one was a live bypass.
     ("global -C before commit → deny", ["docs/deliverables/market-sizing.md"], "git -C . commit -m wip", True),
@@ -461,6 +465,19 @@ def check_deny_and_bypass_logged():
     return f"FAIL: check_deny_and_bypass_logged\n  denied={denied} bypassed={not bypassed} log={lines}"
 
 
+def check_rtk_bypass_logged():
+    """CS-003: the bypass prefix survives an `rtk` wrapper and logs one bypass line."""
+    with tempfile.TemporaryDirectory() as tmp:
+        _guarded_repo(tmp)
+        denied, _ = _run_hook(tmp, f"{BYPASS} rtk git commit -m x")
+        lines = _gate_log(tmp)
+    bypasses = [l for l in lines if l["decision"] == "bypass" and l.get("bypass_reason") == "x"]
+    if not denied and len(bypasses) == 1:
+        print("pass: check_rtk_bypass_logged")
+        return None
+    return f"FAIL: check_rtk_bypass_logged\n  denied={denied} log={lines}"
+
+
 def check_bypass_without_reason_is_refused():
     """GEL-002: a bare PROJECT_REVIEWED=1 denies, and the line says why."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -544,7 +561,7 @@ def check_enforce_mode_still_denies():
 
 
 GEL_TESTS = (
-    check_deny_and_bypass_logged, check_bypass_without_reason_is_refused,
+    check_deny_and_bypass_logged, check_rtk_bypass_logged, check_bypass_without_reason_is_refused,
     check_expired_bypass_is_refused, check_unwritable_record_refuses_bypass,
     check_shadow_mode_allows_and_logs, check_enforce_mode_still_denies,
 )

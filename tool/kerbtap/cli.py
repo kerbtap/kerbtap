@@ -149,12 +149,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     mrg = sub.add_parser(
         "merge-claude-md",
-        help="Merge the gate block into a repository's own CLAUDE.md, through the model.",
-        description="Ask the local Claude Code CLI to merge kerbtap's gate block into this "
-                    "repository's CLAUDE.md, then verify the result before writing: every "
-                    "heading and paragraph of the original must survive, and the block must be "
-                    "byte-equal to what init renders. A proposal failing that is kept under "
-                    "<state folder>/pending/ and the original is left alone.",
+        help="Add the gate block to a repository's own CLAUDE.md, without a model.",
+        description="Add kerbtap's gate block to this repository's CLAUDE.md: replace the block "
+                    "between its markers, or append it at the end. The merge does not use a model. "
+                    "The result is verified before writing: every heading and paragraph of the "
+                    "original must survive, and the block must be byte-equal to what init renders. "
+                    "A proposal failing that is kept under <state folder>/pending/ and the "
+                    "original is left alone.",
     )
     mrg.add_argument(
         "repo_path",
@@ -169,12 +170,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="kerbtap repository to render the block from (default: the one this CLI runs from).",
     )
-    mrg.add_argument("--model", default=DEFAULT_MODEL, help=f"Model for the merge (default: {DEFAULT_MODEL}).")
+    mrg.add_argument("--model", default=DEFAULT_MODEL, help=argparse.SUPPRESS)
     mrg.add_argument(
         "--timeout",
         type=int,
         default=DEFAULT_TIMEOUT,
-        help=f"Seconds to wait for the merge (default: {DEFAULT_TIMEOUT}).",
+        help=argparse.SUPPRESS,
     )
     mrg.add_argument(
         "--no-apply",
@@ -495,8 +496,6 @@ def _cmd_merge_claude_md(args: argparse.Namespace) -> int:
         result = merge_claude_md(
             repo,
             block,
-            model=args.model,
-            timeout=args.timeout,
             apply=not args.no_apply,
         )
     except MergeError as exc:

@@ -1096,3 +1096,94 @@ def test_init_ignores_transient_state_old_install_idempotent(tmp_path: Path) -> 
     assert _ignored(repo, ".governor/review-packages/x.json")
     assert _ignored(repo, ".governor/telemetry/x.jsonl")
     assert not _ignored(repo, ".governor/reviews/x.json")
+
+
+# --- living logs off the review gate ---------------------------------------
+
+LIVING_LOGS = (
+    "docs/decision-log.md",
+    "docs/decisions/log.md",
+    "docs/decisions.md",
+    "docs/sources-ledger.md",
+)
+
+
+def _excluded(repo: Path) -> tuple[str, ...]:
+    ns: dict = {}
+    for line in (repo / ".claude/hooks/precommit_review_guard.py").read_text().splitlines():
+        if line.startswith("EXCLUDED_PATHS = "):
+            exec(line, ns)  # noqa: S102 - a literal tuple from the installed hook
+    return ns["EXCLUDED_PATHS"]
+
+
+def _docs_repo(tmp_path: Path) -> Path:
+    repo = _repo(tmp_path)
+    (repo / "docs/decisions").mkdir(parents=True)
+    init(repo=repo, source_repo=SOURCE_REPO, run_tests=False)
+    return repo
+
+
+def _commit_decision(repo: Path) -> str:
+    payload = {"tool_name": "Bash", "tool_input": {"command": "git commit -m wip"}, "cwd": str(repo)}
+    return _hook_reason(repo, "precommit_review_guard.py", payload)
+
+
+def _stage(repo: Path, *paths: str) -> None:
+    for p in paths:
+        f = repo / p
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("x\n", encoding="utf-8")
+    _git(["add", *paths], repo)
+
+
+def test_init_writes_the_exclusions(tmp_path: Path) -> None:
+    assert set(_excluded(_docs_repo(tmp_path))) == set(LIVING_LOGS)
+
+
+def test_reinit_force_writes_the_exclusions(tmp_path: Path) -> None:
+    repo = _docs_repo(tmp_path)
+    gate = repo / ".claude/hooks/precommit_review_guard.py"
+    gate.write_text((Path(__file__).parent / "data/review_guard_0_5_0.py").read_text(encoding="utf-8"), encoding="utf-8")
+    init(repo=repo, source_repo=SOURCE_REPO, run_tests=False, force=True)
+    assert set(_excluded(repo)) == set(LIVING_LOGS)
+    _stage(repo, "docs/decision-log.md")
+    assert _commit_decision(repo) == ""
+    _git(["reset", "-q"], repo)
+    _stage(repo, "docs/notes.md")
+    assert "REVIEWED" in _commit_decision(repo)
+
+
+def test_installed_review_gate_allows_the_decision_log(tmp_path: Path) -> None:
+    repo = _docs_repo(tmp_path)
+    _stage(repo, "docs/decision-log.md", "CLAUDE.md")
+    assert _commit_decision(repo) == ""
+
+
+def test_installed_review_gate_allows_the_log_move(tmp_path: Path) -> None:
+    repo = _docs_repo(tmp_path)
+    _stage(repo, "docs/decisions/log.md")
+    _git(["commit", "-m", "old log", "--no-verify"], repo)
+    _git(["mv", "docs/decisions/log.md", "docs/decision-log.md"], repo)
+    assert _commit_decision(repo) == ""
+
+
+def test_installed_review_gate_still_denies_other_docs(tmp_path: Path) -> None:
+    repo = _docs_repo(tmp_path)
+    _stage(repo, "docs/decisions/0001-adr.md")
+    assert "REVIEWED" in _commit_decision(repo)
+
+
+def test_installed_review_gate_excludes_exact_paths_only(tmp_path: Path) -> None:
+    repo = _docs_repo(tmp_path)
+    _stage(repo, "docs/old/docs/decision-log.md")
+    assert "REVIEWED" in _commit_decision(repo)
+
+
+def test_installed_skills_write_one_log_path(tmp_path: Path) -> None:
+    repo = _docs_repo(tmp_path)
+    move = "git mv docs/decisions/log.md docs/decision-log.md"
+    for skill in ("wrap-up", "sprint-start"):
+        text = (repo / ".claude/skills" / skill / "SKILL.md").read_text(encoding="utf-8")
+        assert "`docs/decision-log.md`" in text
+        assert move in text
+        assert text.replace(move, "").count("docs/decisions/log.md") == 1  # the "only ... exists" clause

@@ -6,4 +6,4 @@ Public API: :func:`kerbtap.assemble.build_bundle` and
 
 from __future__ import annotations
 
-__version__ = "0.5.1"
+__version__ = "0.5.2"

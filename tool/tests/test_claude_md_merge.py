@@ -15,19 +15,17 @@ from pathlib import Path
 
 import pytest
 
+from kerbtap.cli import main
 from kerbtap.claude_md import (
     BEGIN,
     BRIEF_SENTINEL,
     END,
-    NO_TOOLS_ARGS,
     MergeError,
     block_body,
-    extract_document,
     governor_block,
     merge_brief,
     merge_claude_md,
     replace_block,
-    run_claude,
     verify_merge,
 )
 from kerbtap.init import init, render_claude_md_block
@@ -143,62 +141,6 @@ def test_the_recorded_model_merge_verifies():
     assert verify_merge(original, merged, block).ok
 
 
-# --- extracting the document -------------------------------------------------------
-
-
-def test_a_fenced_reply_is_unwrapped():
-    assert extract_document("Here:\n```markdown\n# Doc\n```\n") == "# Doc"
-
-
-def test_the_largest_fence_wins():
-    reply = "```\nshort\n```\ntext\n```markdown\n# Doc\n\nmuch longer body here\n```"
-    assert "# Doc" in extract_document(reply)
-
-
-def test_an_unfenced_reply_is_taken_whole():
-    assert extract_document("\n# Doc\n\nbody\n") == "# Doc\n\nbody"
-
-
-# --- the model call ----------------------------------------------------------------
-
-
-def test_the_model_runs_with_no_tools_and_outside_the_repository(monkeypatch, tmp_path: Path):
-    """The agent-writes-the-file defect: the allowlist and the scratch cwd are the fix."""
-    seen: dict = {}
-
-    def fake_run(cmd, **kwargs):
-        seen["cmd"] = cmd
-        seen["cwd"] = kwargs.get("cwd")
-        seen["input"] = kwargs.get("input")
-        return subprocess.CompletedProcess(cmd, 0, stdout="# Doc\n", stderr="")
-
-    monkeypatch.setattr("kerbtap.claude_md.shutil.which", lambda _: "/usr/local/bin/claude")
-    monkeypatch.setattr("kerbtap.claude_md.subprocess.run", fake_run)
-
-    run_claude("brief", tmp_path)
-
-    for flag in NO_TOOLS_ARGS:
-        assert flag in seen["cmd"], f"{flag} missing — the merge could edit files"
-    assert Path(seen["cwd"]) != tmp_path, "the model was run inside the repository"
-    assert seen["input"] == "brief"
-
-
-def test_a_missing_claude_cli_writes_nothing(monkeypatch, tmp_path: Path):
-    monkeypatch.setattr("kerbtap.claude_md.shutil.which", lambda _: None)
-    with pytest.raises(MergeError, match="not on PATH"):
-        run_claude("brief", tmp_path)
-
-
-def test_a_failing_claude_cli_is_reported(monkeypatch, tmp_path: Path):
-    monkeypatch.setattr("kerbtap.claude_md.shutil.which", lambda _: "/usr/local/bin/claude")
-    monkeypatch.setattr(
-        "kerbtap.claude_md.subprocess.run",
-        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout="", stderr="auth required"),
-    )
-    with pytest.raises(MergeError, match="auth required"):
-        run_claude("brief", tmp_path)
-
-
 # --- the merge ---------------------------------------------------------------------
 
 
@@ -211,55 +153,78 @@ def _repo_with_claude_md(tmp_path: Path, text: str = ORIGINAL) -> Path:
 
 def test_a_verified_merge_is_applied_with_a_backup(tmp_path: Path):
     repo = _repo_with_claude_md(tmp_path)
-    result = merge_claude_md(repo, BLOCK, runner=lambda *a, **k: _good_merge())
+    result = merge_claude_md(repo, BLOCK)
 
     assert result.applied
     assert result.backup and result.backup.read_text(encoding="utf-8") == ORIGINAL
     assert block_body((repo / "CLAUDE.md").read_text(encoding="utf-8")) == block_body(BLOCK)
 
 
-def test_a_refused_merge_leaves_the_file_alone(tmp_path: Path):
-    repo = _repo_with_claude_md(tmp_path)
-    result = merge_claude_md(repo, BLOCK, runner=lambda *a, **k: "# Something else entirely\n")
-
-    assert not result.applied
-    assert (repo / "CLAUDE.md").read_text(encoding="utf-8") == ORIGINAL
-    assert result.proposal_path and result.proposal_path.is_file()
-    assert result.check and not result.check.ok
-
-
 def test_a_second_merge_changes_nothing(tmp_path: Path):
     repo = _repo_with_claude_md(tmp_path, _good_merge())
-    result = merge_claude_md(repo, BLOCK, runner=lambda *a, **k: pytest.fail("the model was called"))
+    result = merge_claude_md(repo, BLOCK)
     assert result.unchanged and not result.applied
 
 
 def test_no_apply_writes_only_the_proposal(tmp_path: Path):
     repo = _repo_with_claude_md(tmp_path)
-    result = merge_claude_md(repo, BLOCK, apply=False, runner=lambda *a, **k: _good_merge())
+    result = merge_claude_md(repo, BLOCK, apply=False)
 
     assert not result.applied
     assert (repo / "CLAUDE.md").read_text(encoding="utf-8") == ORIGINAL
     assert result.proposal_path and result.proposal_path.is_file()
 
 
-def test_a_runner_that_edits_the_file_itself_is_caught(tmp_path: Path):
-    """What `claude -p` actually did: it wrote CLAUDE.md, outside verification and backup."""
+def test_merge_keeps_a_file_with_a_fenced_block(tmp_path: Path):
+    original = ORIGINAL + "\n## Build\n\n```bash\nmake build\n```\n"
+    repo = _repo_with_claude_md(tmp_path, original)
+    result = merge_claude_md(repo, BLOCK)
+
+    merged = (repo / "CLAUDE.md").read_text(encoding="utf-8")
+    assert result.applied and result.backup and result.backup.is_file()
+    assert merged.startswith(original)
+    assert merged.rstrip("\n").endswith(END)
+
+
+def test_merge_replaces_an_older_block_in_place(tmp_path: Path):
+    older = replace_block(ORIGINAL, f"{BEGIN}\nold body\n{END}") + "\n## After\n\nTail text.\n"
+    repo = _repo_with_claude_md(tmp_path, older)
+    result = merge_claude_md(repo, BLOCK)
+
+    merged = (repo / "CLAUDE.md").read_text(encoding="utf-8")
+    assert result.applied
+    assert merged == older.replace(f"{BEGIN}\nold body\n{END}", BLOCK)
+
+
+def test_merge_needs_no_claude_cli(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     repo = _repo_with_claude_md(tmp_path)
+    assert merge_claude_md(repo, BLOCK).applied
 
-    def agent_runner(brief, cwd, *a, **k):
-        (repo / "CLAUDE.md").write_text("# rewritten by the agent\n", encoding="utf-8")
-        return _good_merge()
 
-    with pytest.raises(MergeError, match="changed while the merge was running"):
-        merge_claude_md(repo, BLOCK, runner=agent_runner)
+def test_merge_refuses_malformed_markers(tmp_path: Path):
+    bad = f"{ORIGINAL}\n{BEGIN}\na\n{END}\n\n{BEGIN}\nb\n"
+    repo = _repo_with_claude_md(tmp_path, bad)
+    result = merge_claude_md(repo, BLOCK)
+
+    assert not result.applied
+    assert result.check and not result.check.ok
+    assert (repo / "CLAUDE.md").read_text(encoding="utf-8") == bad
+
+
+def test_merge_accepts_old_model_flags(tmp_path: Path):
+    repo = _repo_with_claude_md(tmp_path)
+    code = main(["merge-claude-md", str(repo), "--source", str(REPO_ROOT), "--model", "x", "--timeout", "5"])
+
+    assert code == 0
+    assert block_body((repo / "CLAUDE.md").read_text(encoding="utf-8")) is not None
 
 
 def test_merging_into_a_repo_with_no_claude_md_is_refused(tmp_path: Path):
     repo = tmp_path / "repo"
     repo.mkdir()
     with pytest.raises(MergeError, match="does not exist"):
-        merge_claude_md(repo, BLOCK, runner=lambda *a, **k: _good_merge())
+        merge_claude_md(repo, BLOCK)
 
 
 def test_the_brief_carries_the_block_and_the_original(tmp_path: Path):
@@ -327,3 +292,12 @@ def test_the_rendered_block_matches_the_gates_installed(tmp_path: Path):
     block = render_claude_md_block(repo, REPO_ROOT)
     for gate in ("precommit_review_guard.py", "precommit_doc_consistency_guard.py"):
         assert gate in block
+
+
+def test_merge_keeps_a_file_that_names_the_sentinel(tmp_path: Path):
+    original = ORIGINAL + f"\nThe parked brief starts with {BRIEF_SENTINEL}.\n"
+    repo = _repo_with_claude_md(tmp_path, original)
+    result = merge_claude_md(repo, BLOCK)
+
+    assert result.applied
+    assert (repo / "CLAUDE.md").read_text(encoding="utf-8").startswith(original)

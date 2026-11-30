@@ -38,7 +38,7 @@ command -v pwm && claude plugin install kerbtap-research@kerbtap
 
 - `init` merges `.claude/settings.json`: it replaces the kerbtap hook entries, keeps your other entries, and saves the old file as `settings.json.governor-backup-<UTC time>`.
 - A changed scaffold file under `.claude/hooks`, `rules`, `agents` or `skills` stops the install and writes nothing. Diff the named files and commit, then use `--force`, which overwrites only those files.
-- `init` never replaces your `CLAUDE.md`. Run `kerbtap merge-claude-md`. The merge model has no tools, and kerbtap checks the result before it writes it.
+- `init` never replaces your `CLAUDE.md`. Run `kerbtap merge-claude-md`: it adds the kerbtap block at the end of the file, keeps a backup, and shows the diff.
 
 ## 5. Check the install
 

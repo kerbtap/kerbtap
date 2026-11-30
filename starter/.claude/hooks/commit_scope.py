@@ -326,6 +326,10 @@ def bypass_usage(bypass_env: str, command: str = "git commit ...") -> str:
     )
 
 
+# Commands that run the next `git` as is, so the prefix before them still reaches it.
+COMMAND_WRAPPERS = ("rtk",)
+
+
 def bypass_prefix(command: str, bypass_env: str) -> dict[str, str] | None:
     """The env-assignment prefix of the ``git ... commit`` that carries ``<bypass_env>=1``.
 
@@ -343,6 +347,8 @@ def bypass_prefix(command: str, bypass_env: str) -> dict[str, str] | None:
             assignments = []
         elif _ENV_ASSIGNMENT_RE.fullmatch(token):
             assignments.append(token)
+        elif token in COMMAND_WRAPPERS and tokens[i + 1:i + 2] == ["git"]:
+            continue  # a wrapper that runs git keeps the prefix it was given
         else:
             assignments = []
     return None

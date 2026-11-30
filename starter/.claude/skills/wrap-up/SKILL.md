@@ -62,7 +62,7 @@ Do not act on any proposal yet — they land in Step 4 (checklist) for confirmat
 
 ## Step 3 — Decision log
 
-Always produce this step, regardless of scope. Format as a dated entry and append to `docs/decisions/log.md`. Create the file (and parent directories) if they do not exist.
+Always produce this step, regardless of scope. Format as a dated entry and append to `docs/decision-log.md`. When only `docs/decisions/log.md` exists, first run `git mv docs/decisions/log.md docs/decision-log.md`. Create the file (and parent directories) if neither exists.
 
 ```
 ## YYYY-MM-DD

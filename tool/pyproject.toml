@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kerbtap"
-version = "0.5.1"
+version = "0.5.2"
 description = "The delivery discipline of a senior engineering team, installed into Claude Code."
 readme = "README.md"
 requires-python = ">=3.11"

@@ -72,6 +72,14 @@ BYPASS_RENAMES = (
 )
 
 SOURCES_LEDGER_REL = "docs/sources-ledger.md"
+# Living logs: off the review gate. DOC_GATE_DOCS are the doc gate's docs/ members.
+DOC_GATE_DOCS = ("docs/decision-log.md", "docs/sources-ledger.md")
+LIVING_LOG_PATHS = (
+    "docs/decision-log.md",
+    "docs/decisions/log.md",
+    "docs/decisions.md",
+    "docs/sources-ledger.md",
+)
 
 LEDGER_TEMPLATE = """# Sources ledger
 
@@ -336,9 +344,11 @@ def _apply_surfaces(filename: str, text: str, surfaces: Surfaces, repo_name: str
     if filename == "precommit_review_guard.py":
         text = _set_tuple_constant(text, "TRACKED_PATH_PREFIXES", surfaces.review_prefixes)
         text = _set_tuple_constant(text, "TRACKED_SUFFIXES", surfaces.review_suffixes)
+        if surfaces.docs:
+            text = _set_tuple_constant(text, "EXCLUDED_PATHS", LIVING_LOG_PATHS)
         text = _set_reviewer_agent(text)
     elif filename == "precommit_doc_consistency_guard.py":
-        tracked = '        "CLAUDE.md",\n        "docs/decision-log.md",\n        "docs/sources-ledger.md",\n'
+        tracked = "".join(f'        "{p}",\n' for p in ("CLAUDE.md", *DOC_GATE_DOCS))
         text = re.sub(
             r"TRACKED_PATHS = frozenset\(\n    \{\n.*?\n    \}\n\)",
             "TRACKED_PATHS = frozenset(\n    {\n" + tracked + "    }\n)",
