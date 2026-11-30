@@ -27,6 +27,13 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           [ -f "dist/kerbtap-${version}-py3-none-any.whl" ] || { echo "no dist/kerbtap-${version}-py3-none-any.whl"; ls dist; exit 1; }
 
+      # The install check runs on the wheel that is uploaded.
+      - name: Install check on the wheel
+        run: |
+          set -e
+          python -m pip install pytest
+          KERBTAP_E2E_WHEEL="$PWD/dist/kerbtap-${GITHUB_REF_NAME#v}-py3-none-any.whl" python -m pytest tool/tests/test_install_e2e.py
+
       - uses: actions/upload-artifact@v4
         with:
           name: dist
