@@ -10,7 +10,8 @@ on any pass.
 
 Slots: `{id}` is the change ID. `{files}` is the list of plan files. `{source}` is the Source section of
 `proposal.md`. `{base}` is the base commit of the diff. `{dispositions}` is the open findings and their fixes.
-`{question}` is the question that the operator asks the reviewer.
+`{question}` is the question that the operator asks the reviewer. `{spec_changes}` is the change of the plan files
+since the plan review approved them.
 
 ## plan
 
@@ -59,6 +60,12 @@ Read the diff: `git diff {base}...HEAD`.
 The source is below. It is the only authority on scope.
 
 {source}
+
+Spec changes after approval. This part shows each plan file that changed after the plan review approved it. A line below says if nothing changed or if no baseline exists.
+
+{spec_changes}
+
+A change in this part that removes or weakens a requirement, a scenario or a `Verification:` line is an introduced P1 finding under Effectiveness. This rule does not apply when a plan review approved the change after the edit.
 
 ## code-pass1
 

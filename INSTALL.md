@@ -16,12 +16,12 @@
 - `claude plugin install kerbtap@kerbtap --scope user`: installs the plugin for every repository on this machine.
 - `kerbtap init .`: installs the project tier into the current repository.
 - `kerbtap doctor`: checks the project gates.
-- `kerbtap install-machine --marketplace kerbtap/kerbtap`: runs the two plugin steps in one command, for the machine tier.
+- `kerbtap install-machine --marketplace kerbtap/kerbtap`: runs the plugin steps in one command, for the machine tier, and installs both plugins.
 
-The research agent is a second plugin. It needs `pwm`, so install it only where `pwm` is present:
+The research agent is a second plugin. It uses `pwm` when `pwm` is installed, and `WebSearch` and `WebFetch` when it is not:
 
 ```bash
-command -v pwm && claude plugin install kerbtap-research@kerbtap
+claude plugin install kerbtap-research@kerbtap --scope user
 ```
 
 ## 3. What `kerbtap init` does

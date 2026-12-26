@@ -78,7 +78,7 @@
 - All documentation updates go to `kerbtap:scribe`.
 - A second opinion goes through `/advisor`.
 - Read-only code search goes to the built-in `Explore` agent.
-- All web search and fact-based research use `pwm` (through `kerbtap-research:researcher` when it exists). Never use `WebFetch`, and never use `WebSearch`. When `pwm` is absent, do no web research.
+- All web search and fact-based research go to `kerbtap-research:researcher` when it exists. Research uses `pwm` when it is installed, and the host's web tools (`WebSearch`, `WebFetch`) when it is not.
 - Prefer a structural / semantic code-graph query over brute-force grep when one is available; when a natural read path returns nothing, stop and rethink rather than ID-probing.
 
 ---

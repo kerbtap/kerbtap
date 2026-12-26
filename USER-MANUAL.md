@@ -12,7 +12,7 @@ Skills (`.claude/skills/`):
 - `frontend-design`: builds and reviews web front ends, with accessibility rules.
 - `asd-ste100`: rewrites agent briefs in Simplified Technical English.
 
-Agents: `planner`, `builder`, `reviewer`, `scribe`, `advisor` (plugin), and `researcher` (second plugin, only where `pwm` is installed).
+Agents: `planner`, `builder`, `reviewer`, `scribe`, `advisor` (plugin), and `researcher` (second plugin; it uses `pwm` when installed, else `WebSearch` and `WebFetch`).
 
 Machine-wide gates (plugin):
 - `destructive_git_guard`: refuses `reset --hard`, `push --force` and similar.

@@ -134,3 +134,89 @@ Verification: `check("pass 2 brief carries the stop rule (REV-012)", ...)` in `s
 - **WHEN** `review_brief.py brief <ID> code --pass 2` builds a brief
 - **THEN** the brief contains "repeated class" and "fifth failed pass"
 `Verification: the check above`
+
+### Requirement: REV-013 A plan-review log keeps a copy of the approved plan
+`review_brief.py log <ID> plan` with `--blockers 0` SHALL copy the change's `proposal.md` and each `specs/*/spec.md` to `<state folder>/telemetry/approved-specs/<ID>/`, replacing any earlier copy for that ID, and add the SHA-256 of each copied file to the telemetry line.
+Verification: `python3 scripts/test_review_brief.py`.
+
+#### Scenario: a plan pass with no blocker is logged
+- **WHEN** `log CHG-1 plan --blockers 0` runs on a change with a proposal and one spec file
+- **THEN** both files are under `approved-specs/CHG-1/` with their bytes unchanged, and the telemetry line has a `specs` map from each path to its SHA-256
+`Verification: test_plan_log_copies_approved_plan`
+
+#### Scenario: a later approved pass replaces the copy
+- **WHEN** a spec file is edited and `log CHG-1 plan --blockers 0` runs again
+- **THEN** the copy holds the edited text, and a file deleted from the change since the first pass is gone from the copy
+`Verification: test_plan_log_replaces_copy`
+
+#### Scenario: a failed pass after approval keeps the approved copy
+- **WHEN** `log CHG-1 plan --blockers 0` ran, a spec file was then edited, and `log CHG-1 plan --blockers 1` runs
+- **THEN** the copy still holds the text of the approved pass, and the new line has no `specs` map
+`Verification: test_failed_plan_pass_keeps_copy`
+
+#### Scenario: a code-review log copies nothing
+- **WHEN** `log CHG-1 code` runs
+- **THEN** `approved-specs/CHG-1/` is unchanged and the line has no `specs` map
+`Verification: test_code_log_copies_nothing`
+
+### Requirement: REV-014 The code brief shows each spec change since approval
+`review_brief.py brief <ID> code` SHALL fill the `{spec_changes}` slot with a unified diff of each file of `proposal.md` and `specs/*/spec.md` that differs from its approved copy, or, when no approved copy exists, from the file as first committed in `{base}...HEAD`.
+Verification: `python3 scripts/test_review_brief.py`.
+
+#### Scenario: a SHALL line edited after approval
+- **WHEN** the plan was logged, then a SHALL line was edited
+- **THEN** the brief's spec-changes section holds the old and the new SHALL line
+`Verification: test_code_brief_shows_edited_shall`
+
+#### Scenario: a Verification line edited after approval
+- **WHEN** the plan was logged, then a scenario's `Verification:` line was edited
+- **THEN** the section holds the old and the new line
+`Verification: test_code_brief_shows_edited_verification`
+
+#### Scenario: a requirement deleted after approval
+- **WHEN** the plan was logged, then one requirement block was deleted
+- **THEN** the section holds each deleted line with a `-` prefix
+`Verification: test_code_brief_shows_deleted_requirement`
+
+#### Scenario: a spec file deleted or added after approval
+- **WHEN** the plan was logged, then one spec file was deleted and another added
+- **THEN** the section holds the whole deleted file as removed and the whole added file as added
+`Verification: test_code_brief_shows_deleted_and_added_file`
+
+#### Scenario: no plan review, spec edited after its first commit
+- **WHEN** no plan was logged, the spec was committed on the branch, and a later commit edited it
+- **THEN** the section holds that edit
+`Verification: test_code_brief_uses_first_branch_commit`
+
+#### Scenario: no approved copy and no committed spec
+- **WHEN** no plan was logged and the spec is not committed in `{base}...HEAD`
+- **THEN** the section says that no baseline exists, and does not say that the spec has no change
+`Verification: test_code_brief_without_baseline`
+
+#### Scenario: the approved copy is missing but the log line exists
+- **WHEN** the telemetry has a plan line for the ID with a `specs` map and the copy folder is deleted
+- **THEN** the section says that the approved copy is missing, and does not say that the spec has no change
+`Verification: test_code_brief_missing_copy`
+
+#### Scenario: no change since approval
+- **WHEN** the plan was logged and no plan file changed after it
+- **THEN** the section says that the spec has no change since approval
+`Verification: test_code_brief_no_spec_change`
+
+### Requirement: REV-017 The code brief names its baseline
+`review_brief.py brief <ID> code` SHALL print to stderr the baseline it compared against: the approved copy with its telemetry timestamp, the first branch commit with its short SHA, or no baseline.
+Verification: `python3 scripts/test_review_brief.py`.
+
+#### Scenario: each baseline is named
+- **WHEN** the code brief is built with an approved copy, then with only a committed spec, then with neither
+- **THEN** stderr names the approved copy and its timestamp, then the commit's short SHA, then no baseline
+`Verification: test_code_brief_names_baseline`
+
+### Requirement: REV-015 A weakened spec is a P1 finding
+The `## code` section of `review-contract.md` SHALL carry the `{spec_changes}` slot and the rule that a change in it that removes or weakens a requirement, a scenario or a `Verification:` line is an introduced P1 finding under Effectiveness.
+Verification: `python3 scripts/test_review_brief.py`.
+
+#### Scenario: the code brief carries the rule on each pass
+- **WHEN** a code brief is built for pass 1 and for pass 2
+- **THEN** both carry the spec-changes section and the P1 rule
+`Verification: test_code_brief_carries_spec_rule`

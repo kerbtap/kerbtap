@@ -1,6 +1,6 @@
 """``kerbtap install-machine`` — move a machine to the ``kerbtap`` plugin.
 
-The machine tier is the ``kerbtap`` plugin (and ``kerbtap-research`` where ``pwm`` is installed). A machine
+The machine tier is the ``kerbtap`` plugin and the ``kerbtap-research`` plugin. A machine
 that still holds the copy-based install of earlier releases would run every hook twice, so this command is the
 cutover and nothing else:
 
@@ -264,7 +264,7 @@ def install_machine(home: Path, marketplace: str | None = None, dry_run: bool = 
     result = MachineResult(home=home, dry_run=dry_run)
     owned = {machine_hook_command(n) for n in hook_names}
     result.wiring_removed = _holds_wiring(existing, owned)
-    plugins = [PLUGIN] + ([RESEARCH_PLUGIN] if shutil.which("pwm") else [])
+    plugins = [PLUGIN, RESEARCH_PLUGIN]
     if dry_run:
         result.commands = [_redact(f"claude plugin marketplace add {marketplace}")] + [
             f"claude plugin install {p} --scope user" for p in plugins

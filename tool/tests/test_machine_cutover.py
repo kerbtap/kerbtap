@@ -1,6 +1,6 @@
-"""``kerbtap install-machine`` is the cutover to the plugin (CUT-001 to CUT-003).
+"""``kerbtap install-machine`` is the cutover to the plugin (CUT-008, CUT-002, CUT-003).
 
-A fake ``claude`` and a fake ``pwm`` on ``PATH`` and a scratch home stand in for the real ones: no test installs a
+A fake ``claude`` on ``PATH`` and a scratch home stand in for the real ones: no test installs a
 plugin or touches the real ``~/.claude``.
 """
 
@@ -133,11 +133,8 @@ def test_marketplace_override(world: dict) -> None:
     assert "plugin marketplace add /some/checkout" in calls(world)
 
 
-def test_research_plugin_follows_pwm(world: dict) -> None:
-    install_machine(world["home"])
-    assert not any("kerbtap-research" in c for c in calls(world))
-    world["log"].unlink()
-    _script(world["bin"] / "pwm", "#!/bin/sh\nexit 0\n")
+def test_research_plugin_installs_without_pwm(world: dict) -> None:
+    assert shutil.which("pwm") is None
     install_machine(world["home"])
     assert "plugin install kerbtap-research@kerbtap --scope user" in calls(world)
 
@@ -205,7 +202,10 @@ def test_second_run_changes_nothing(world: dict, monkeypatch: pytest.MonkeyPatch
     legacy_home(home)
     install_machine(home)
     monkeypatch.setenv("FAKE_MARKETS", json.dumps([KERBTAP_MARKET]))
-    monkeypatch.setenv("FAKE_PLUGINS", json.dumps([{"id": "kerbtap@kerbtap", "scope": "user", "enabled": True}]))
+    monkeypatch.setenv("FAKE_PLUGINS", json.dumps([
+        {"id": "kerbtap@kerbtap", "scope": "user", "enabled": True},
+        {"id": "kerbtap-research@kerbtap", "scope": "user", "enabled": True},
+    ]))
     world["log"].unlink()
     before = snapshot(home)
     folders = sorted(p.name for p in (home / ".claude").iterdir())
@@ -241,7 +241,6 @@ def test_a_failed_enable_keeps_legacy(world: dict, monkeypatch: pytest.MonkeyPat
 def test_the_plugin_install_entry_in_settings_survives_the_wiring_removal(world: dict) -> None:
     home = world["home"]
     legacy_home(home)
-    _script(world["bin"] / "pwm", "#!/bin/sh\nexit 0\n")
     install_machine(home)
     settings = json.loads((home / ".claude/settings.json").read_text())
     assert settings["enabledPlugins"] == {"kerbtap@kerbtap": True, "kerbtap-research@kerbtap": True}
@@ -255,7 +254,7 @@ def test_the_enable_entry_in_settings_survives_too(world: dict, monkeypatch: pyt
     monkeypatch.setenv("FAKE_PLUGINS", json.dumps([{"id": "kerbtap@kerbtap", "scope": "user", "enabled": False}]))
     install_machine(world["home"])
     settings = json.loads((world["home"] / ".claude/settings.json").read_text())
-    assert settings["enabledPlugins"] == {"kerbtap@kerbtap": True}
+    assert settings["enabledPlugins"] == {"kerbtap@kerbtap": True, "kerbtap-research@kerbtap": True}
     assert machine_hook_command("destructive_git_guard.py") not in json.dumps(settings)
 
 
@@ -344,7 +343,7 @@ def test_an_empty_home_has_no_wiring_to_remove(world: dict) -> None:
     result = install_machine(home)
     assert not result.wiring_removed and result.settings_backup is None and result.moved == []
     settings = json.loads((home / ".claude/settings.json").read_text())
-    assert settings == {"enabledPlugins": {"kerbtap@kerbtap": True}}, "only what the fake claude wrote"
+    assert settings == {"enabledPlugins": {"kerbtap@kerbtap": True, "kerbtap-research@kerbtap": True}}, "only what the fake claude wrote"
     assert not list((home / ".claude").glob("settings.json.governor-backup-*"))
 
 

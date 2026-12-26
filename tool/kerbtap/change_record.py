@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import subprocess
 import time
 from collections import Counter
@@ -94,7 +95,8 @@ def _resolve_branch(repo: Path, branch: str) -> tuple[list[str], dict]:
     shas = _git(repo, "rev-list", f"{_git(repo, 'merge-base', base, ref)}..{ref}").split()
     if not shas:
         raise ChangeRecordError(f"{branch} holds no commit beyond {base}")
-    return shas, {"kind": "branch", "branch": branch, "base": base, "title": None, "state": None}
+    return shas, {"kind": "branch", "branch": branch, "base": base, "title": None, "state": None,
+                  "head_sha": _git(repo, "rev-parse", ref)}
 
 
 def _resolve_pr(repo: Path, number: int) -> tuple[list[str], dict]:
@@ -182,7 +184,43 @@ def _grouped(trail_part: dict, decisions: tuple[str, ...]) -> dict:
     return {"state": RECORDED if lines else NONE_RECORDED, "lines": lines}
 
 
-def _properties(changes: list[Change], trail: dict, checks: dict | None, keys: list[str]) -> dict:
+_TRUSTED_WORDS = re.compile(r"inspection|manual", re.IGNORECASE)
+_REQUIREMENT = re.compile(r"^###\s+Requirement:\s*(\S+)")
+
+
+def _trusted(repo: Path, head: str | None, keys: list[str]) -> dict:
+    """The ``Verification:`` lines naming inspection or manual proof, in the spec files of ``keys`` at ``head`` (CR-007).
+
+    Read with git from the head commit, under ``openspec/changes/<KEY>/specs/`` or
+    ``openspec/changes/archive/<date>-<KEY>/specs/``. ``not collected`` when no spec is found for any key.
+    """
+    specs: list[str] = []
+    lines: list[dict] = []
+    if head and keys:
+        try:
+            tree = _git(repo, "ls-tree", "-r", "--name-only", head, "--", "openspec/changes").splitlines()
+            wanted = re.compile(
+                r"openspec/changes/(?:archive/\d{4}-\d{2}-\d{2}-)?(?:%s)/specs/[^/]+/spec\.md" % "|".join(map(re.escape, keys)))
+            for path in (t for t in tree if wanted.fullmatch(t)):
+                specs.append(path)
+                logger.info("Reading spec file %s at %s", path, head)
+                requirement = None
+                for raw in _git(repo, "show", f"{head}:{path}").splitlines():
+                    heading = _REQUIREMENT.match(raw)
+                    if heading:
+                        requirement = heading.group(1)
+                    elif "Verification:" in raw and _TRUSTED_WORDS.search(raw):
+                        lines.append({"requirement": _clean(requirement), "line": _clean(raw.strip().strip("`")),
+                                      "spec": path})
+        except ChangeRecordError as exc:
+            logger.warning("Spec files of %s at %s could not be read: %s", keys, head, exc)
+            return {"state": NOT_COLLECTED, "head": head, "specs": [], "lines": []}
+    logger.info("Trusted, not checked: %d lines from %d spec files at %s", len(lines), len(specs), head)
+    state = NOT_COLLECTED if not specs else RECORDED if lines else NONE_RECORDED
+    return {"state": state, "head": head, "specs": specs, "lines": lines}
+
+
+def _properties(changes: list[Change], trail: dict, checks: dict | None, keys: list[str], trusted: dict) -> dict:
     gates = Counter((g.gate, g.outcome) for c in changes for g in c.policy_gates)
     states = Counter(c.review.verification for c in changes)
     gate_log = trail["gate_log"]
@@ -194,6 +232,7 @@ def _properties(changes: list[Change], trail: dict, checks: dict | None, keys: l
             "gate_log": _grouped(gate_log, ("deny", "ask", "clear")),
         },
         "verified": {"state": RECORDED, "checks": checks} if checks else {"state": NOT_COLLECTED, "checks": None},
+        "trusted_not_checked": trusted,
         "approved": {
             "review_states": [{"verification": v, "commits": n} for v, n in sorted(states.items())],
             "review_passes": {"state": reviews["state"], "lines": reviews["lines"]},
@@ -223,13 +262,14 @@ def build_record(repo: Path, target: str) -> dict:
     if change["kind"] == "pr":
         checks = github._checks_block(repo, change.get("head_sha"))
     trail = _local_trail(repo, change["branch"], keys)
+    trusted = _trusted(repo, change.get("head_sha"), keys)
     record = {
         "schema": SCHEMA,
         "change": {k: _clean(v) for k, v in change.items() if k != "head_sha"},
         "commits": [asdict(c) for c in changes],
         "unread_commits": unread,
         "local_trail": trail,
-        "properties": _properties(changes, trail, checks, keys),
+        "properties": _properties(changes, trail, checks, keys, trusted),
     }
     assert_clean(json.dumps(record, ensure_ascii=False), context="change record")
     logger.info("Change record for %s built from %d commits in %.1fs", target, len(changes), time.monotonic() - started)
@@ -276,6 +316,14 @@ def render_markdown(record: dict) -> str:
     checks = props["verified"]["checks"]
     out.append(f"- checks on head `{str(checks.get('head_sha') or '')[:7]}`: {checks['outcome']} "
                f"({len(checks.get('runs') or [])} check runs recorded)" if checks else f"- {NOT_COLLECTED}")
+    trusted = props["trusted_not_checked"]
+    out += ["", "## Trusted, not checked", ""]
+    if trusted["state"] == RECORDED:
+        out += [f"Verification lines naming inspection or manual proof, read from {len(trusted['specs'])} spec files "
+                f"at head `{str(trusted['head'])[:7]}`. Nothing in this record ran or checked them.", ""]
+        out += [f"- {ln['requirement'] or 'no requirement'}: `{ln['line']}` ({ln['spec']})" for ln in trusted["lines"]]
+    else:
+        out.append(f"- {trusted['state']}")
     out += ["", "## Approved", ""]
     out += [f"- review state `{s['verification']}` on {s['commits']} of {len(record['commits'])} commits"
             for s in props["approved"]["review_states"]]

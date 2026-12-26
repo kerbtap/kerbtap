@@ -13,7 +13,7 @@
     {
       "name": "kerbtap-research",
       "source": "./research",
-      "description": "kerbtap researcher agent (needs the pwm command line)."
+      "description": "kerbtap researcher agent: fact research on the web, in documentation and in the repository."
     }
   ]
 }

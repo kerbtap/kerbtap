@@ -161,3 +161,92 @@ def test_branch_not_reachable_from_head(tmp_path):
     rec = _record(repo)
     assert rec["unread_commits"] == []
     assert [c["subject"] for c in rec["commits"]] == ["PROJ-9: the thing"]
+
+
+SPEC_INSPECTION = """## ADDED Requirements
+
+### Requirement: P-001 the first
+The tool SHALL do the first thing.
+Verification: Inspection of the contract.
+
+#### Scenario: a run
+- **WHEN** it runs
+- **THEN** it passes
+`Verification: manual run, output pasted in the PR body`
+
+### Requirement: P-002 the second
+The tool SHALL do the second thing.
+Verification: `python3 test_two.py`.
+"""
+
+SPEC_LATER_WORD = """### Requirement: Q-001 words late in the line
+The tool SHALL do it.
+Verification: test_x in tool/tests/test_y.py; inspection of the prompt.
+
+#### Scenario: a run
+`Verification: a manual run against the 0.5.1 wheel, pasted in the PR body`
+"""
+
+SPEC_TESTS_ONLY = """### Requirement: R-001 tested
+The tool SHALL do it.
+Verification: `python3 scripts/test_it.py`.
+"""
+
+
+def _spec_repo(tmp_path: Path, spec: str | None, *, archived: bool = False) -> Path:
+    repo = init_repo(tmp_path / "repo")
+    commit(repo, "base")
+    git(repo, "checkout", "-q", "-b", BRANCH)
+    if spec is not None:
+        folder = "archive/2026-12-01-PROJ-9" if archived else "PROJ-9"
+        path = repo / "openspec" / "changes" / folder / "specs" / "thing" / "spec.md"
+        path.parent.mkdir(parents=True)
+        path.write_text(spec, encoding="utf-8")
+    commit(repo, "PROJ-9: the thing")
+    return repo
+
+
+def _trusted(rec: dict) -> dict:
+    return rec["properties"]["trusted_not_checked"]
+
+
+def test_record_lists_inspection_and_manual(tmp_path, capsys):
+    repo = _spec_repo(tmp_path, SPEC_INSPECTION)
+    trusted = _trusted(_record(repo))
+    assert trusted["state"] == "recorded"
+    assert [(ln["requirement"], ln["line"]) for ln in trusted["lines"]] == [
+        ("P-001", "Verification: Inspection of the contract."),
+        ("P-001", "Verification: manual run, output pasted in the PR body")]
+    text = change_record.render_markdown(_record(repo))
+    assert "## Trusted, not checked" in text
+    assert "- P-001: `Verification: Inspection of the contract.`" in text
+    assert "- P-001: `Verification: manual run, output pasted in the PR body`" in text
+    assert "python3 test_two.py" not in text
+    assert main(["change-record", BRANCH, "--repo", str(repo), "--json"]) == 0
+    assert len(json.loads(capsys.readouterr().out)["properties"]["trusted_not_checked"]["lines"]) == 2
+
+
+def test_record_lists_word_later_in_line(tmp_path):
+    repo = _spec_repo(tmp_path, SPEC_LATER_WORD)
+    lines = _trusted(_record(repo))["lines"]
+    assert [ln["requirement"] for ln in lines] == ["Q-001", "Q-001"]
+    assert "inspection of the prompt" in lines[0]["line"] and "manual run against the 0.5.1 wheel" in lines[1]["line"]
+
+
+def test_record_reads_archived_spec(tmp_path):
+    repo = _spec_repo(tmp_path, SPEC_INSPECTION, archived=True)
+    trusted = _trusted(_record(repo))
+    assert trusted["state"] == "recorded" and len(trusted["lines"]) == 2
+    assert trusted["specs"] == ["openspec/changes/archive/2026-12-01-PROJ-9/specs/thing/spec.md"]
+
+
+def test_record_no_trusted_lines(tmp_path):
+    repo = _spec_repo(tmp_path, SPEC_TESTS_ONLY)
+    assert _trusted(_record(repo))["state"] == "none recorded"
+    assert "## Trusted, not checked\n\n- none recorded" in change_record.render_markdown(_record(repo))
+
+
+def test_record_no_spec(tmp_path):
+    repo = _spec_repo(tmp_path, None)
+    assert _trusted(_record(repo))["state"] == "not collected"
+    assert "## Trusted, not checked\n\n- not collected" in change_record.render_markdown(_record(repo))

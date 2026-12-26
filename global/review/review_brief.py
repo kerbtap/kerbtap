@@ -5,12 +5,14 @@ Nobody writes a review brief by hand: the brief is the contract template with it
 proposal's Source section copied into it unchanged (spec REV-001 to REV-009, change INLINE-001).
 
     review_brief.py brief <ID> plan|code [--pass N --dispositions FILE] [--question FILE] [--base REF] [-o OUT]
-    review_brief.py log   <ID> plan|code --passes N --blockers N --out-of-scope N
+    review_brief.py log   <ID> plan|code --passes N --blockers N --out-of-scope N [--root DIR]
     review_brief.py required plan|code --tier N      (exit 0 = required under KERBTAP_REVIEW_LEVEL)
     review_brief.py scope <ID> [--base REF] [--root DIR]   (plan files against the branch diff, SCP-001)
 
 `brief` runs `openspec validate --strict` on the change first (pinned version, telemetry off) and refuses an
-invalid change. `log` appends one JSON line to `<state folder>/telemetry/reviews.jsonl` (REV-009).
+invalid change. `log` appends one JSON line to `<state folder>/telemetry/reviews.jsonl` (REV-009). A plan pass
+with no open blocker also copies the approved plan to `telemetry/approved-specs/<ID>/` (REV-013); a code brief
+shows each plan-file change since that copy (REV-014, REV-017).
 
 The default root is the current directory: run it from the project directory. The default log is the main
 worktree's `<state folder>/telemetry/reviews.jsonl` (the current directory when git cannot say).
@@ -20,18 +22,21 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import difflib
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 TEMPLATE = Path(__file__).resolve().parent / "review-contract.md"
 OPENSPEC = "@fission-ai/openspec@1.16.0"
 KINDS = ("plan", "code")
-SLOT = re.compile(r"\{(id|files|source|base|dispositions|question)\}")
+SLOT = re.compile(r"\{(id|files|source|base|dispositions|question|spec_changes)\}")
 
 
 class BriefError(Exception):
@@ -129,6 +134,9 @@ def build(args: argparse.Namespace) -> str:
     if not args.no_validate:
         validate(root, args.id, args.validate_timeout)
 
+    spec_changes = ""
+    if args.kind == "code":
+        spec_changes = spec_changes_section(root, path, args)
     body = "\n\n".join(template[p].strip("\n") for p in parts)
     values = {
         "id": args.id,
@@ -137,6 +145,7 @@ def build(args: argparse.Namespace) -> str:
         "base": args.base,
         "dispositions": dispositions,
         "question": question,
+        "spec_changes": spec_changes,
     }
     # One substitution pass: text copied in (source, dispositions, question) is never scanned for slots.
     brief = SLOT.sub(lambda m: values[m.group(1)], body).strip("\n") + "\n"
@@ -162,6 +171,59 @@ def default_log() -> Path:
     return base / state / "telemetry" / "reviews.jsonl"
 
 
+def approved_files(path: Path) -> dict[str, Path]:
+    """The plan files the approval covers, keyed by their path under the change folder: proposal.md and each specs/*/spec.md."""
+    files = {"proposal.md": path / "proposal.md"}
+    for spec in sorted((path / "specs").glob("*/spec.md")):
+        files[spec.relative_to(path).as_posix()] = spec
+    return {rel: f for rel, f in files.items() if f.is_file()}
+
+
+def approved_dir(target: Path, change_id: str) -> Path:
+    return target.parent / "approved-specs" / change_id
+
+
+def read_lines(path: Path) -> list[dict]:
+    """Every JSON-object line of the telemetry file; a missing file or a bad line is skipped."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        raise BriefError(f"cannot read the review telemetry {path}: {exc}") from exc
+    out = []
+    for raw in text.splitlines():
+        try:
+            rec = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(rec, dict):
+            out.append(rec)
+    return out
+
+
+def snapshot_specs(root: Path, change_id: str, target: Path) -> dict[str, str]:
+    """Copy the approved plan files beside the telemetry file, replacing an earlier copy; return path -> SHA-256 (REV-013)."""
+    files = approved_files(change_dir(root, change_id))
+    dest = approved_dir(target, change_id)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(prefix=f".{change_id}-", dir=dest.parent))
+    hashes = {}
+    try:
+        for rel, src in files.items():
+            data = src.read_bytes()
+            out = stage / rel
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(data)
+            hashes[rel] = hashlib.sha256(data).hexdigest()
+        shutil.rmtree(dest, ignore_errors=True)
+        os.replace(stage, dest)
+    except BaseException:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+    return hashes
+
+
 def log(args: argparse.Namespace) -> str:
     entry = {
         "ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
@@ -173,9 +235,94 @@ def log(args: argparse.Namespace) -> str:
     }
     target = Path(args.log) if args.log else default_log()
     target.parent.mkdir(parents=True, exist_ok=True)
+    if args.kind == "plan" and args.blockers == 0:
+        try:
+            entry["specs"] = snapshot_specs(Path(args.root).resolve(), args.id, target)
+        except BriefError as exc:
+            # No change folder here (a caller that only counts passes): log the pass, keep no copy.
+            print(f"review_brief: warning: approved plan not copied: {exc}", file=sys.stderr)
     with target.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(entry) + "\n")
     return f"logged {args.kind} review of {args.id} to {target}"
+
+
+def first_commit_baseline(root: Path, change_id: str, base: str) -> tuple[dict[str, str], str | None, str]:
+    """Each plan file as first committed in `base...HEAD`: (path -> text, short SHA of the earliest such commit, note)."""
+    prefix = f"openspec/changes/{change_id}/"
+    proc = git_out(root, "log", "--reverse", "--diff-filter=A", "--name-only", "--format=%x00%H", f"{base}..HEAD", "--",
+                   prefix + "proposal.md", prefix + "specs")
+    if proc.returncode != 0:
+        return {}, None, f"git log {base}..HEAD failed: {proc.stderr.decode('utf-8', 'replace').strip()}"
+    texts: dict[str, str] = {}
+    first = None
+    for block in proc.stdout.decode("utf-8", "surrogateescape").split("\0")[1:]:
+        sha, *names = block.split("\n")
+        for name in (n for n in names if n):
+            rel = name[len(prefix):]
+            if rel != "proposal.md" and not re.fullmatch(r"specs/[^/]+/spec\.md", rel):
+                continue
+            if rel in texts:
+                continue
+            shown = git_out(root, "show", f"{sha}:{name}")
+            if shown.returncode != 0:
+                raise BriefError(f"git show {sha[:7]}:{name} failed: {shown.stderr.decode('utf-8', 'replace').strip()}")
+            texts[rel] = shown.stdout.decode("utf-8", "replace")
+            first = first or sha
+    return texts, (first[:7] if first else None), ""
+
+
+def spec_changes_section(root: Path, path: Path, args: argparse.Namespace) -> str:
+    """The `{spec_changes}` text: a unified diff per changed, added or removed plan file, or one line that says why not (REV-014, REV-017)."""
+    target = Path(args.log) if args.log else default_log()
+    copy = approved_dir(target, args.id)
+    approvals = [r for r in read_lines(target)
+                 if r.get("change") == args.id and r.get("review") == "plan" and isinstance(r.get("specs"), dict)]
+    baseline: dict[str, str] = {}
+    if copy.is_dir():
+        raw: dict[str, bytes] = {}
+        for f in sorted(copy.rglob("*")):
+            if f.is_file():
+                raw[f.relative_to(copy).as_posix()] = f.read_bytes()
+        baseline = {rel: data.decode("utf-8", "replace") for rel, data in raw.items()}
+        if approvals:
+            approved = approvals[-1]["specs"]
+            have = {rel: hashlib.sha256(data).hexdigest() for rel, data in raw.items()}
+            if have != approved:
+                print(f"review_brief: spec baseline: none, approved copy {copy} does not agree with the approval",
+                      file=sys.stderr)
+                return (f"The approved copy does not agree with the approval: the plan was approved at "
+                        f"{approvals[-1].get('ts', 'an unknown time')}, but the files in {copy} differ from the "
+                        "hashes logged then (a file is missing or extra, or a hash differs). The reviewer cannot "
+                        "tell what changed in the plan files.")
+        stamp = approvals[-1].get("ts", "no telemetry line") if approvals else "no telemetry line"
+        print(f"review_brief: spec baseline: approved copy {copy} ({stamp})", file=sys.stderr)
+        had, same = "approval", "since approval"
+    elif approvals:
+        print(f"review_brief: spec baseline: none, approved copy missing at {copy}", file=sys.stderr)
+        return (f"The approved copy is missing: the plan was approved at {approvals[-1].get('ts', 'an unknown time')}, "
+                f"but {copy} does not exist. The reviewer cannot tell what changed in the plan files.")
+    else:
+        baseline, short, note = first_commit_baseline(root, args.id, args.base)
+        if not baseline:
+            print(f"review_brief: spec baseline: none{' (' + note + ')' if note else ''}", file=sys.stderr)
+            return ("No baseline exists: no plan review was logged for this change, and no plan file is committed in "
+                    f"`{args.base}...HEAD`. The reviewer cannot tell what changed in the plan files.")
+        print(f"review_brief: spec baseline: first branch commit {short}", file=sys.stderr)
+        same = "since its first commit on the branch"
+
+    current = {rel: read(f) for rel, f in approved_files(path).items()}
+    diffs = []
+    for rel in sorted(set(baseline) | set(current)):
+        old, new = baseline.get(rel), current.get(rel)
+        if old == new:
+            continue
+        diffs.append("".join(difflib.unified_diff(
+            (old or "").splitlines(keepends=True), (new or "").splitlines(keepends=True),
+            fromfile=f"a/{rel}" if old is not None else "/dev/null",
+            tofile=f"b/{rel}" if new is not None else "/dev/null")))
+    if not diffs:
+        return f"The spec has no change {same}."
+    return "\n".join(d if d.endswith("\n") else d + "\n" for d in diffs).rstrip("\n")
 
 
 FILE_BULLET = re.compile(r"^- `([^`]+)`")
@@ -261,6 +408,7 @@ def parser() -> argparse.ArgumentParser:
     b.add_argument("--question", help="file with a question for the reviewer to answer (any pass)")
     b.add_argument("--base", default="origin/main", help="diff base for a code review")
     b.add_argument("--root", default=str(Path.cwd()), help="the project directory (default: the current directory)")
+    b.add_argument("--log", default=None, help="telemetry file that holds the plan approval (default: the main worktree's <state folder>/telemetry/reviews.jsonl)")
     b.add_argument("--template", default=str(TEMPLATE))
     b.add_argument("--no-validate", action="store_true", help="skip openspec validate (tests only)")
     b.add_argument("--validate-timeout", type=int, default=300, help="seconds before openspec validate is abandoned")
@@ -282,6 +430,7 @@ def parser() -> argparse.ArgumentParser:
     lg.add_argument("--passes", type=positive, required=True)
     lg.add_argument("--blockers", type=count, required=True)
     lg.add_argument("--out-of-scope", type=count, required=True)
+    lg.add_argument("--root", default=str(Path.cwd()), help="the project directory (default: the current directory)")
     lg.add_argument("--log", default=None, help="telemetry file (default: the main worktree's <state folder>/telemetry/reviews.jsonl)")
     return p
 
