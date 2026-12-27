@@ -44,7 +44,7 @@ from kerbtap.claude_md import block_body, governor_block, merge_brief, pending_r
 from kerbtap.git_hook import GitHookError
 from kerbtap.git_hook import install as git_hook_install
 from kerbtap.hook_python import hook_python_problem
-from kerbtap.settings_merge import SettingsMergeError, load_settings, merge_hooks, write_settings
+from kerbtap.settings_merge import DENY_SENTENCE, SettingsMergeError, load_settings, merge_hooks, write_settings
 from kerbtap.state import state_name
 
 logger = logging.getLogger("kerbtap.init")
@@ -429,6 +429,18 @@ def _hook_matchers(gates: set[str]) -> dict[str, str]:
     return {k: v for k, v in matchers.items() if k in gates or k == "mangled_text_guard.py"}
 
 
+# Claude's edit tools may not change the gates. `/path` is from the project root, `//path` from the
+# file-system root, so the gate-mode rules hold in a linked worktree; both state folders are named
+# because `state_name` can pick either one.
+GATE_DENY_RULES = (
+    "Edit(/.claude/hooks/**)",
+    "Edit(/.claude/git-hooks/**)",
+    "Edit(/.claude/settings.json)",
+    "Edit(//**/.kerbtap/gate-mode.json)",
+    "Edit(//**/.governor/gate-mode.json)",
+)
+
+
 def _settings_json(prefix: str, gates: set[str]) -> str:
     bash_hooks = [
         g
@@ -455,12 +467,13 @@ def _settings_json(prefix: str, gates: set[str]) -> str:
         f"Per-repo hook wiring installed by `kerbtap init`. Generic safety hooks live in "
         f"~/.claude/hooks and apply to every project automatically — do not re-wire them here. "
         f"Bypass env vars: {prefix}_REVIEWED, {prefix}_DOC_REVIEWED, "
-        f"{prefix}_CLAIM_VERIFIED. permissions.deny is intentionally empty."
+        f"{prefix}_CLAIM_VERIFIED. {DENY_SENTENCE}"
     )
+    permissions = json.dumps({"deny": list(GATE_DENY_RULES)}, indent=2).replace("\n", "\n  ")
     return (
         "{\n"
-        f'  "_comment": "{comment}",\n'
-        '  "permissions": {\n    "deny": []\n  },\n'
+        f'  "_comment": {json.dumps(comment, ensure_ascii=False)},\n'
+        f'  "permissions": {permissions},\n'
         '  "hooks": {\n'
         '    "PreToolUse": [\n' + pre + "\n    ],\n"
         '    "PostToolUse": [\n' + post + "\n    ]\n"

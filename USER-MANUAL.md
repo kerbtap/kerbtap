@@ -58,6 +58,8 @@ MYREPO_REVIEWED=1 MYREPO_REVIEWED_REASON="<why>" git commit …
 
 A bypass with no reason is refused. Each deny and bypass is one line in `.kerbtap/gate-log/events.jsonl`. Shadow mode shows a block without enforcing it: set the gate to `shadow` in `.kerbtap/gate-mode.json`.
 
+That file is in the main worktree; an older install has it in `.governor/`. Change it, a hook or `.claude/settings.json` in your own editor: `kerbtap init` denies these files to Claude's edit tools. To let Claude edit one, first remove its rule from `permissions.deny` in `.claude/settings.json`: `Edit(//**/.kerbtap/gate-mode.json)` or `Edit(//**/.governor/gate-mode.json)` for the mode file, `Edit(/.claude/hooks/**)` or `Edit(/.claude/git-hooks/**)` for a hook, `Edit(/.claude/settings.json)` for the settings. The next `kerbtap init` puts the rules back.
+
 ## 4. Check that it works
 
 Run `kerbtap doctor`. Each project gate reports `fires`, `silent`, `stuck`, `crashed`, `not wired` or `not installed`. Doctor does not show whether Claude Code runs the hooks in a live session.

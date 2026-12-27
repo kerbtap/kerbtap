@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from kerbtap.collect.enforcement_layer import MATCHED, observe
-from kerbtap.init import InitError, hook_command, init, project_hook_files
+from kerbtap.init import GATE_DENY_RULES, InitError, derive_prefix, hook_command, init, project_hook_files
 from kerbtap.machine import machine_hook_command
 from kerbtap.settings_merge import (
     SettingsMergeError,
@@ -31,7 +31,7 @@ OWNED = {GATE, "mangled_text_guard.py"}
 OWNED_COMMANDS = {hook_command(name) for name in OWNED}
 RENDERED = {
     "_comment": "governor",
-    "permissions": {"deny": []},
+    "permissions": {"deny": list(GATE_DENY_RULES)},
     "hooks": {
         "PreToolUse": [
             {"matcher": "Bash", "hooks": [{"type": "command", "command": hook_command(GATE), "timeout": 10}]}
@@ -58,7 +58,7 @@ class TestMerge:
             },
         }
         merged = _merge(existing)
-        assert merged["permissions"] == {"deny": ["Bash(rm:*)"]}  # not replaced by the rendered empty one
+        assert merged["permissions"] == {"deny": ["Bash(rm:*)", *GATE_DENY_RULES]}  # the user rule first
         assert merged["model"] == "opus"
         assert merged["_comment"] == "governor"  # a key the file lacked is added
         bash = next(e for e in merged["hooks"]["PreToolUse"] if e["matcher"] == "Bash")
@@ -159,7 +159,7 @@ class TestProjectInstall:
         assert result.settings_merged is True
         assert result.settings_backup is not None and result.settings_backup.exists()
         merged = json.loads(settings.read_text())
-        assert merged["permissions"] == {"deny": ["Bash(curl:*)"]}
+        assert merged["permissions"] == {"deny": ["Bash(curl:*)", *GATE_DENY_RULES]}
         commands = [h["command"] for e in merged["hooks"]["PreToolUse"] for h in e["hooks"]]
         assert "python3 .claude/hooks/my_team_guard.py" in commands
         assert commands.count(hook_command("precommit_review_guard.py")) == 1
@@ -174,6 +174,74 @@ class TestProjectInstall:
         result = init(repo, REPO, force=True, run_tests=False)
         assert (repo / ".claude/settings.json").read_bytes() == before
         assert result.settings_backup is None
+
+    def _rewrite(self, repo: Path, **keys: object) -> None:
+        path = repo / ".claude/settings.json"
+        data = json.loads(path.read_text())
+        data.update(keys)
+        path.write_text(render_text(data))
+
+    def _release_0_5_3_comment(self, repo: Path) -> str:
+        """The `_comment` that release 0.5.3 wrote for this repository."""
+        prefix = derive_prefix(repo)
+        return (
+            "Per-repo hook wiring installed by `kerbtap init`. Generic safety hooks live in "
+            "~/.claude/hooks and apply to every project automatically \u2014 do not re-wire them here. "
+            f"Bypass env vars: {prefix}_REVIEWED, {prefix}_DOC_REVIEWED, "
+            f"{prefix}_CLAIM_VERIFIED. permissions.deny is intentionally empty."
+        )
+
+    def test_existing_deny_rules_are_kept_and_the_gate_rules_added(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        self._rewrite(repo, permissions={"allow": ["Bash(ls:*)"], "deny": ["Bash(curl:*)"]})
+        init(repo, REPO, force=True, run_tests=False)
+        permissions = json.loads((repo / ".claude/settings.json").read_text())["permissions"]
+        assert permissions["deny"] == ["Bash(curl:*)", *GATE_DENY_RULES]
+        assert permissions["allow"] == ["Bash(ls:*)"]
+
+    def test_earlier_install_gets_the_rules_and_the_new_comment(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        new_comment = json.loads((repo / ".claude/settings.json").read_text())["_comment"]
+        self._rewrite(repo, _comment=self._release_0_5_3_comment(repo), permissions={"deny": []})
+        init(repo, REPO, force=True, run_tests=False)
+        data = json.loads((repo / ".claude/settings.json").read_text())
+        assert data["permissions"]["deny"] == list(GATE_DENY_RULES)
+        assert data["_comment"] == new_comment
+
+    def test_a_note_added_to_the_kerbtap_comment_is_kept(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        note = " Team note: ask Ana first."
+        old = self._release_0_5_3_comment(repo)
+        self._rewrite(repo, _comment=old + note, permissions={"deny": []})
+        init(repo, REPO, force=True, run_tests=False)
+        assert json.loads((repo / ".claude/settings.json").read_text())["_comment"] == old + note
+
+    def test_user_comment_is_kept(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        self._rewrite(repo, _comment="my own note")
+        init(repo, REPO, force=True, run_tests=False)
+        assert json.loads((repo / ".claude/settings.json").read_text())["_comment"] == "my own note"
+
+    @pytest.mark.parametrize(
+        ("permissions", "key"),
+        [(["Bash(ls:*)"], "permissions"), ({"deny": "Bash(rm:*)"}, "permissions.deny")],
+    )
+    def test_malformed_permissions_stop_the_install(self, tmp_path: Path, permissions: object, key: str) -> None:
+        repo = self._repo(tmp_path)
+        self._rewrite(repo, permissions=permissions)
+        before = (repo / ".claude/settings.json").read_bytes()
+        gate = repo / ".claude/hooks/precommit_review_guard.py"
+        gate.write_text("# edited by the user\n")
+        with pytest.raises(InitError, match=f"`{key}` must be"):
+            init(repo, REPO, force=True, run_tests=False)
+        assert (repo / ".claude/settings.json").read_bytes() == before
+        assert gate.read_text() == "# edited by the user\n"
+
+    def test_merge_without_rendered_permissions_adds_none(self) -> None:
+        rendered = {k: v for k, v in RENDERED.items() if k != "permissions"}
+        assert "permissions" not in merge_hooks({}, rendered, OWNED_COMMANDS, OWNED)
+        kept = merge_hooks({"permissions": {"deny": ["Bash(rm:*)"]}}, rendered, OWNED_COMMANDS, OWNED)
+        assert kept["permissions"] == {"deny": ["Bash(rm:*)"]}
 
     def test_malformed_settings_stop_the_install_before_anything_is_written(self, tmp_path: Path) -> None:
         repo = self._repo(tmp_path)

@@ -39,7 +39,9 @@ The plugin adds the agents, the review contract and the machine-wide hooks to ev
 
 ## Limits
 
-- The hooks see only what Claude Code does. Outside it, the git `pre-commit` hook runs the commit gates, and `git commit --no-verify` skips it.
+- The hooks see only what Claude Code does. Outside it, the git `pre-commit` hook runs the commit gates, and `git commit --no-verify` skips that hook. Claude Code turns it off for its own commits while `/ship` or `/steward` watches a pull request.
+- `kerbtap init` stops Claude's edit tools from changing the installed hooks, `.claude/settings.json` and `gate-mode.json`. A shell command, such as a script, can still change these files.
+- In a Claude Code cloud session the plugin does not load, so the machine-wide guards do not run. The project gates run in a session that starts with one repository, and not in a project thread.
 - The skills are procedure, not enforcement: a hook holds the commit, not every stage before it.
 - The gate log is a local file. It is not tamper-evident.
 

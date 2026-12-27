@@ -6,7 +6,7 @@ description: "Standing operating doctrine for the start of a <PROJECT> sprint. L
 <!-- Installed example — this file contains project-specific assumptions. Adapt it to this repository or delete it before relying on it. -->
 <!-- ID + project key), a code-review gate, a domain-specific compliance gate, the "Workflow" -->
 <!-- multi-agent tool, named memory keys (feedback_*), and an owner named <OWNER>. Replace the -->
-<!-- tracker + gate references with yours; the verify→plan→approve→orchestrate→reconcile spine is universal. -->
+<!-- tracker + gate references with yours; the verify→plan→orchestrate→reconcile spine is universal. -->
 
 # Sprint Start — Operating Doctrine
 
@@ -75,7 +75,7 @@ plan to the `architect` agent for an adversarial pass — structure, data flow
 between agents, scaling, refactor decisions. The plan is not "ready" until the
 architect's findings are resolved (CLAUDE.md `## Always` #8).
 
-A plan worth approving names, per ticket: scope + acceptance criteria, the
+A plan worth recording names, per ticket: scope + acceptance criteria, the
 target modules (read in full first — `feedback_read_full_target_first`), the
 sub-agents to fan out and their isolation needs, the test + perf + logging
 deltas (`feedback_testing_performance_logs`), the PR grouping, and the risks
@@ -83,19 +83,17 @@ the adversarial pass surfaced.
 
 ---
 
-## Phase 2 — Approval gate (hard stop)
+## Phase 2 — Start
 
-Present the reviewed plan. **Write nothing until <OWNER> explicitly approves**
-(CLAUDE.md `## NEVER`; `feedback_ok_not_authorization` — "OK"/"sure" is
-acknowledgement, not a go). One blocking question at a time if anything is
-unclear (`feedback_one_question_at_a_time`). You are not autonomous; you are a
-disciplined orchestrator who waits for the call.
+Record the reviewed plan and start. Do not wait for an approval of the plan:
+`/ticket` builds from the recorded plan. A decision that is <OWNER>'s holds only
+the ticket that needs it (`/ticket` §3).
 
 ---
 
 ## Phase 3 — Execute as orchestrator
 
-For each approved ticket, run the `/ticket` ritual (it carries its own
+For each planned ticket, run the `/ticket` ritual (it carries its own
 verify-first, tests, review, tracker-transition-before-commit, and
 grouped-commit discipline). Across tickets:
 
@@ -108,8 +106,8 @@ grouped-commit discipline). Across tickets:
   `PROJECT_REVIEWED=1` (`feedback_review_hard_rule`); fix only
   what the review flagged (`feedback_review_finding_scope`).
 <!-- TODO: adapt for <PROJECT> — prod-deploy ownership is project-specific. -->
-- Push is <OWNER>'s — surface the exact command, never run it. Never touch
-  `prod` (`feedback_never_touch_prod`).
+- **Push, PR and merge follow `/ticket` §8**: the session pushes the branch, opens the PR, and merges it only when
+  its CI checks are green on the reviewed commit. Never touch `prod` (`feedback_never_touch_prod`).
 
 ---
 
@@ -126,5 +124,5 @@ grouped-commit discipline). Across tickets:
 ## The one rule under all of it
 
 Plan deeply, review adversarially, verify before asserting, orchestrate the
-build, harden with review, and let <OWNER> decide. Quality up front; fewer
+build, harden with review, and land each green branch. Quality up front; fewer
 iterations after.

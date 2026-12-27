@@ -9,7 +9,9 @@ it denies. A test that only checks files were copied would pass on a broken inst
 from __future__ import annotations
 
 import json
+import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1187,3 +1189,54 @@ def test_installed_skills_write_one_log_path(tmp_path: Path) -> None:
         assert "`docs/decision-log.md`" in text
         assert move in text
         assert text.replace(move, "").count("docs/decisions/log.md") == 1  # the "only ... exists" clause
+
+
+# --- the edit tools cannot change the gates -------------------------------------------------
+
+EXPECTED_DENY_RULES = [
+    "Edit(/.claude/hooks/**)",
+    "Edit(/.claude/git-hooks/**)",
+    "Edit(/.claude/settings.json)",
+    "Edit(//**/.kerbtap/gate-mode.json)",
+    "Edit(//**/.governor/gate-mode.json)",
+]
+
+
+def _rule_matches(rule: str, path: Path) -> bool:
+    """Does an `Edit(//<glob>)` rule match the absolute `path`? Only `**/` and `*` are handled."""
+    glob = rule.removeprefix("Edit(//").removesuffix(")")
+    pattern = re.escape(glob).replace(r"\*\*/", "(?:.*/)?").replace(r"\*", "[^/]*")
+    return re.fullmatch(pattern, path.as_posix().lstrip("/")) is not None
+
+
+def test_new_install_denies_the_gates_to_the_edit_tools(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "docs").mkdir()
+    init(repo=repo, source_repo=SOURCE_REPO, run_tests=False)
+    settings = json.loads((repo / ".claude/settings.json").read_text(encoding="utf-8"))
+    assert settings["permissions"]["deny"] == EXPECTED_DENY_RULES
+    assert settings["_comment"].startswith("Per-repo hook wiring installed by")
+    assert "intentionally empty" not in settings["_comment"]
+
+
+def test_linked_worktree_install_denies_the_mode_file_in_use(tmp_path: Path) -> None:
+    main = _repo(tmp_path, "main-tree")
+    (main / "docs").mkdir()
+    (main / "README.md").write_text("x\n", encoding="utf-8")
+    _git(["add", "README.md"], main)
+    _git(["commit", "-m", "first"], main)
+    (main / ".governor").mkdir()
+    mode = main / ".governor" / "gate-mode.json"
+    mode.write_text(json.dumps({"precommit_review_guard": "shadow"}), encoding="utf-8")
+    linked = tmp_path / "linked-tree"
+    _git(["worktree", "add", "-b", "side", str(linked)], main)
+
+    init(repo=linked, source_repo=SOURCE_REPO, run_tests=False)
+    rules = json.loads((linked / ".claude/settings.json").read_text(encoding="utf-8"))["permissions"]["deny"]
+
+    spec = importlib.util.spec_from_file_location("commit_scope_under_test", SOURCE_REPO / "starter/.claude/hooks/commit_scope.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.gate_mode(str(linked), "precommit_review_guard") == "shadow"  # it reads the main worktree's file
+    assert any(_rule_matches(rule, mode.resolve()) for rule in rules)
+    assert not any(_rule_matches(rule, (main / "src" / "a.py").resolve()) for rule in rules)

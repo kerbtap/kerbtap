@@ -10,6 +10,9 @@ replace the file, losing whatever the user had wired. The merge instead:
   kerbtap did not write runs a kerbtap gate, and silently adding a second wiring beside
   it would run the gate twice or hide the user's variant;
 * adds the rendered entries, joining an existing matcher group where one matches;
+* adds each rendered ``permissions.deny`` rule the file lacks, after the user's own rules;
+* replaces a ``_comment`` that is, in full, the rendered one as an earlier release wrote it (``DENY_SENTENCE``
+  read as ``OLD_DENY_SENTENCE``); any other ``_comment`` stays whole;
 * keeps every other entry, event and top-level key as it was (a key kerbtap renders is
   added only when the file lacks it).
 
@@ -27,6 +30,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+# The `_comment` sentence on `permissions.deny`: today's, and the one earlier releases wrote.
+OLD_DENY_SENTENCE = "permissions.deny is intentionally empty."
+DENY_SENTENCE = (
+    "permissions.deny stops Claude's edit tools from changing the installed hooks, "
+    ".claude/settings.json and gate-mode.json; a shell command still can."
+)
 
 _HOOK_REF_RE = re.compile(r"""(?:^|[\s"'/=])\.claude/hooks/([A-Za-z0-9_]+\.py)(?![\w.])""")
 
@@ -52,6 +62,11 @@ def load_settings(path: Path) -> dict:
 def _validate(data: object, where: str) -> None:
     if not isinstance(data, dict):
         raise SettingsMergeError(f"{where}: the settings file must be a JSON object")
+    permissions = data.get("permissions", {})
+    if not isinstance(permissions, dict):
+        raise SettingsMergeError(f"{where}: `permissions` must be an object")
+    if not isinstance(permissions.get("deny", []), list):
+        raise SettingsMergeError(f"{where}: `permissions.deny` must be a list")
     hooks = data.get("hooks", {})
     if not isinstance(hooks, dict):
         raise SettingsMergeError(f"{where}: `hooks` must be an object")
@@ -107,6 +122,13 @@ def merge_hooks(existing: dict, rendered: dict, owned_commands: set[str], owned_
     for key, value in rendered.items():
         if key != "hooks" and key not in result:
             result[key] = copy.deepcopy(value)
+
+    wanted = rendered.get("permissions", {}).get("deny", [])
+    if wanted:
+        deny = result.setdefault("permissions", {}).setdefault("deny", [])
+        deny.extend(rule for rule in wanted if rule not in deny)
+    if wanted and result.get("_comment") == rendered.get("_comment", "").replace(DENY_SENTENCE, OLD_DENY_SENTENCE):
+        result["_comment"] = rendered["_comment"]
     return result
 
 

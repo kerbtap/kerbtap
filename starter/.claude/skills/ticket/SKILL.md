@@ -1,6 +1,6 @@
 ---
 name: ticket
-description: "Drive one <KEY> ticket through the delivery discipline: verify live state, verify the fix's mechanism, enumerate the failure dimensions, plan (with an independent plan review only for architectural or high-blast-radius work), route the build, self-review, transition the tracker before the commit, run the pre-push battery, then push, open the PR and merge. Use whenever the user says /ticket <KEY>-NNN, asks to work or pick up a ticket, or starts a sprint ticket. This is the authority for everything inside a single ticket."
+description: "Drive one <KEY> ticket through the delivery discipline: verify live state, verify the fix's mechanism, enumerate the failure dimensions, plan (with an independent plan review only for architectural or high-blast-radius work), route the build, self-review, transition the tracker before the commit, run the pre-push battery, then push, open the PR and merge it when its CI checks are green. Use whenever the user says /ticket <KEY>-NNN, asks to work or pick up a ticket, or starts a sprint ticket. This is the authority for everything inside a single ticket."
 ---
 
 <!-- Installed example — this file contains project-specific assumptions. Adapt it to this repository or delete it before relying on it. -->
@@ -139,7 +139,21 @@ rows the diff matches; a matched row deliberately skipped owes an `N/A because�
 Commit with `git commit -F <message-file>`, not a heredoc: an apostrophe in a heredoc breaks the gates' tokenizer, and
 the bypass prefix is then not seen.
 
-When the battery is green, push the branch, open the PR and merge it. End the turn naming the next buildable ticket, or why none.
+When the battery is green, the session pushes the branch, opens the PR, and merges it only when its CI checks are green
+on the reviewed commit. A commit made after the review, such as the OpenSpec archive, gets its own §6 review before the
+push; the new head is then the reviewed commit. On GitHub:
+
+1. Run `gh pr checks <n> --watch` in the background until it ends.
+2. Read `gh pr view <n> --json headRefOid,statusCheckRollup`. `headRefOid` must be the reviewed commit, and each check
+   must have passed or been skipped. If the head is another commit, stop and find out why.
+3. A check did not pass: read its log, fix the cause, run the battery and the §6 review again on the new commit, push,
+   and go back to step 1. If the same check fails again for the same cause, leave the PR open and report it.
+4. "no checks reported" also exits 1, and is not a failure. If the repository has no CI configuration and the default
+   branch head has no checks, say that there is no CI and merge on the battery. If not, read again each minute, five
+   reads in total. If there is still no check, leave the PR open and report it.
+5. Merge with `gh pr merge <n> --match-head-commit <reviewed commit>` and the repository's merge method.
+
+On another host, use its equivalent of each step. End the turn naming the next buildable ticket, or why none.
 
 Artifact: the pasted battery. `## Done` re-reads it against the landed head.
 
@@ -147,7 +161,8 @@ Artifact: the pasted battery. `## Done` re-reads it against the landed head.
 
 Four conditions, each with its own pasted proof; any one failing is stated as failing, never "essentially Done".
 
-1. **Reviewed and landed** — the merged head matches the head that was reviewed.
+1. **Reviewed, green and landed** — the merged head is the reviewed commit (§8), named by its SHA, and its CI
+   checks are green: `gh pr view <n> --json headRefOid,mergedAt,statusCheckRollup`. A PR with no CI is stated as such.
 2. **Tests verified** — the battery's pass counts at that head, run rather than assumed.
 3. **Docs reconciled** — a dated entry in the project's decision record.
 4. **Board matches reality** — the re-queried ticket, a clean `git status --short`, `git branch -avv` and the open PRs.
