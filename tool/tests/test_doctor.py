@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -295,3 +296,51 @@ def test_cli_exit_code_and_output(tmp_path: Path, capsys: pytest.CaptureFixture[
     repo = _install(tmp_path)
     assert main(["doctor", str(repo)]) == 0
     assert f"{REVIEW}: fires" in capsys.readouterr().out
+
+
+def _set_hook_line(path: Path, name: str, value: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    if name == "TRACKED_PATHS":
+        pattern = r"^TRACKED_PATHS = frozenset\(\n.*?^\)\n"
+        text, count = re.subn(
+            pattern, lambda _m: f"TRACKED_PATHS = frozenset({{{value}}})\n", text, flags=re.M | re.S
+        )
+    else:
+        text, count = re.subn(
+            rf"^{name} = .*$", lambda _m: f"{name} = ({value},)", text, flags=re.M
+        )
+    assert count == 1
+    path.write_text(text, encoding="utf-8")
+
+
+@pytest.mark.parametrize("kind", ["absolute", "dotdot", "nested"])
+def test_probe_path_stays_in_the_probe_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    probe_tmp = tmp_path / "probe-tmp"
+    probe_tmp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(probe_tmp))
+    victim = probe_tmp / "victim.md"
+    victim.write_text("precious\n", encoding="utf-8")
+    path = {
+        "absolute": str(victim),
+        "dotdot": "../victim.md",
+        "nested": "docs/../../victim.md",
+    }[kind]
+    repo = _install(tmp_path)
+    _set_hook_line(_hook(repo, DOC), "TRACKED_PATHS", json.dumps(path))
+    results, code = _results(repo)
+    assert results[DOC] == "crashed"
+    assert code == 1
+    assert victim.read_text(encoding="utf-8") == "precious\n"
+
+
+def test_review_probe_path_stays_in_the_probe_repository(tmp_path: Path) -> None:
+    outside = tmp_path / "outside-folder"
+    repo = _install(tmp_path, adapter=True)
+    _set_hook_line(_hook(repo, REVIEW), "TRACKED_PATH_PREFIXES", json.dumps(f"{outside}/"))
+    results, code = _results(repo)
+    assert results[REVIEW] == "crashed"
+    assert results["git adapter"] == "crashed"
+    assert code == 1
+    assert not outside.exists()

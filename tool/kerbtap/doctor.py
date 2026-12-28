@@ -59,6 +59,8 @@ def _make_probe_repo(root: Path) -> None:
 
 def _stage(root: Path, rel: str) -> None:
     target = root / rel
+    if os.path.isabs(rel) or os.path.normpath(rel).split(os.sep)[0] == "..":
+        raise _ProbeError(f"probe path {rel} is outside the probe repository")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text("probe\n", encoding="utf-8")
     _git(root, "add", "--", rel)
