@@ -74,8 +74,8 @@ def plan_files(root: Path, path: Path) -> list[str]:
     return [str(f.relative_to(root)) for f in files]
 
 
-def source_section(path: Path) -> str:
-    source = sections(read(path / "proposal.md")).get("Source", "").strip("\n")
+def source_section(path: Path, proposal: str) -> str:
+    source = sections(proposal).get("Source", "").strip("\n")
     if not source.strip():
         raise BriefError(f"{path / 'proposal.md'} has no '## Source' section; quote the source verbatim (PLAN-002)")
     return source
@@ -95,6 +95,52 @@ def read_exact(path: Path) -> str:
             return handle.read()
     except UnicodeDecodeError as exc:
         raise BriefError(f"{path} is not valid UTF-8 ({exc.reason} at byte {exc.start})") from exc
+
+
+def coverage_rows(proposal: str) -> int:
+    """The filled rows of the `## Coverage` table: text in the first two cells, below the separator line."""
+    lines = sections(proposal).get("Coverage", "").splitlines()
+    rows = 0
+    seen_separator = False
+    for line in lines:
+        text = line.strip()
+        if "|" not in text:
+            seen_separator = False  # a line with no pipe ends the table
+            continue
+        text = text[1:] if text.startswith("|") else text
+        text = text[:-1] if re.search(r"(?<!\\)\|$", text) else text
+        cells = [c.strip() for c in re.split(r"(?<!\\)\|", text)]
+        if all(c and set(c) <= set("-: ") for c in cells):
+            seen_separator = True
+        elif seen_separator and len(cells) >= 2 and cells[0] and cells[1]:
+            rows += 1
+    return rows
+
+
+REQUIREMENT = re.compile(r"^### Requirement:\s*(.*)$", re.M)
+STATEMENT_END = re.compile(r"^(?:#{1,6} |`?Verification:)", re.M)
+BACKTICKS = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", re.S)
+SHALL = re.compile(r"\bSHALL\b")
+
+
+def plan_refusals(root: Path, path: Path, proposal: str) -> None:
+    """Refuse a plan with no filled `## Coverage` table or a requirement with more than one SHALL (PLAN-005, PLAN-006)."""
+    if coverage_rows(proposal) == 0:
+        raise BriefError(f"{path / 'proposal.md'} has no filled row under '## Coverage'; add one row for each item "
+                         "of the source: the requirement or task that delivers it, or the reason the plan leaves it out")
+    many = []
+    for spec in sorted((path / "specs").glob("*/spec.md")):
+        text = read(spec)
+        matches = list(REQUIREMENT.finditer(text))
+        for i, m in enumerate(matches):
+            body = text[m.end():matches[i + 1].start() if i + 1 < len(matches) else len(text)]
+            end = STATEMENT_END.search(body.lstrip("\n"))
+            statement = body.lstrip("\n")[:end.start()] if end else body
+            if len(SHALL.findall(BACKTICKS.sub("", statement))) > 1:
+                many.append(f"{m.group(1).strip()} ({spec.relative_to(root)})")
+    if many:
+        raise BriefError("a requirement statement has more than one SHALL: " + "; ".join(many)
+                         + ". Keep one `SHALL` in each statement: split the requirement, or write the statement with one `SHALL`")
 
 
 def validate(root: Path, change_id: str, timeout: int) -> None:
@@ -131,6 +177,10 @@ def build(args: argparse.Namespace) -> str:
             raise BriefError(f"pass {args.pass_} needs --dispositions: the open findings and what was done to each")
         dispositions = read(Path(args.dispositions)).strip("\n")
     question = read_exact(Path(args.question)) if args.question else ""
+    proposal = read(path / "proposal.md")
+    if args.kind == "plan":
+        source_section(path, proposal)  # a proposal with no Source gets that refusal first
+        plan_refusals(root, path, proposal)
     if not args.no_validate:
         validate(root, args.id, args.validate_timeout)
 
@@ -141,7 +191,7 @@ def build(args: argparse.Namespace) -> str:
     values = {
         "id": args.id,
         "files": "\n".join(f"- `{f}`" for f in plan_files(root, path)),
-        "source": source_section(path),
+        "source": source_section(path, proposal),
         "base": args.base,
         "dispositions": dispositions,
         "question": question,

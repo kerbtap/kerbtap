@@ -10,8 +10,12 @@ goes via branch + PR; nothing is pushed directly to main (post-MVP,
   only the literal ``origin main`` form), also ``refs/heads/main``, ``+main``,
   ``HEAD`` while on main, and ``--all`` / ``--branches`` / ``--mirror``;
   options between ``git`` and ``push`` (``-C`` sets the folder) are skipped;
+  a long option may be shortened (``--mirr``), a redirect (``2>&1``) is not
+  an argument, and a refspec that covers main is denied: ``:`` and a
+  pattern such as ``refs/heads/*:refs/heads/*``;
 - implicit: a plain ``git push`` while on main, or from a checkout whose
-  upstream is ``<remote>/main``.
+  upstream is ``<remote>/main``, or with ``push.default=matching``;
+- ``--tags`` pushes only tags, so ``git push --tags`` is allowed on main.
 
 Runs in ``permissionDecision: "deny"`` mode — ``"ask"`` is silently
 auto-approved when ``skipAutoPermissionPrompt: true`` is set in the user's
@@ -20,9 +24,11 @@ protection is the real control; this hook is the local fast-fail.
 """
 from __future__ import annotations
 
+import fnmatch
 import io
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -73,34 +79,68 @@ class _Source(io.StringIO):
 def _tokenize(command: str) -> list[str]:
     """Shell tokens. A newline outside quotes is a separator; a backslash before a newline joins the lines."""
     try:
-        source = _Source(command)
+        # A file descriptor is digits at the start of a word, then a redirect operator, with only
+        # line continuations (a backslash and a new line) between them. Other digits are arguments.
+        source = _Source(re.sub(r"(?<![^\s;&|()])\d+(?=(?:\\\n)*[<>])", "", command))
         lex = shlex.shlex(source, posix=True, punctuation_chars="".join(_PUNCTUATION))
         lex.whitespace = " \t\r"
         lex.whitespace_split = True
-        return list(lex)
+        return _without_redirects(list(lex))
     except ValueError:
         return []
 
 
+_OPERATOR = re.compile(r"&>>|<<<|&&|\|\||\|&|;;|&>|>>|<<|>&|<&|<>|>\||.", re.S)
+
+
+def _without_redirects(tokens: list[str]) -> list[str]:
+    """The tokens with no redirect: `2>&1` and `> file` are not arguments, and do not end the command.
+
+    A token of punctuation is divided into shell operators. A redirect has `<` or `>`; each other
+    operator stays, and ends the command.
+    """
+    out: list[str] = []
+    skip = False
+    for token in tokens:
+        if _is_separator(token):
+            for operator in _OPERATOR.findall(token):
+                skip = "<" in operator or ">" in operator
+                if not skip:
+                    out.append(operator)
+        elif skip:
+            skip = False
+        else:
+            out.append(token)
+    return out
+
+
 # Global git options that take a separate value, and push options that do.
 _GIT_VALUE_OPTS = {"-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
-_PUSH_VALUE_OPTS = {"--push-option", "--repo", "--receive-pack", "--exec"}
+_PUSH_VALUE_OPTS = {"--push-option", "--repo", "--receive-pack", "--exec", "--recurse-submodules"}
 _ALL_BRANCH_OPTS = {"--all", "--branches", "--mirror"}
 
 
-def _pushes(tokens: list[str]) -> list[tuple[list[str], bool, list[str]]]:
-    """Each ``git push`` in the command as (refspecs, pushes-each-branch, -C folders)."""
+def _is_option(arg: str, options: set[str]) -> bool:
+    """Is `arg` one of these long options? Git accepts the start of a name, such as `--mirr`."""
+    return arg.startswith("--") and any(option.startswith(arg) for option in options)
+
+
+def _pushes(tokens: list[str]) -> list[tuple[list[str], bool, list[str], list[str]]]:
+    """Each ``git push`` in the command as (refspecs, pushes-each-branch, -C folders, -c settings)."""
     pushes = []
     for i, token in enumerate(tokens):
         if token != "git":
             continue
         j = i + 1
         folders = []
+        settings = []
         while j < len(tokens) and tokens[j].startswith("-"):
             if tokens[j] == "-C" and j + 1 < len(tokens):
                 folders.append(tokens[j + 1])
                 j += 2
             elif tokens[j] in _GIT_VALUE_OPTS:
+                if tokens[j] == "-c" and tokens[j + 1 : j + 2] and tokens[j + 1].lower().startswith("push.default="):
+                    settings += tokens[j : j + 2]  # no other setting: it can hold a credential
                 j += 2
             else:
                 j += 1
@@ -109,6 +149,7 @@ def _pushes(tokens: list[str]) -> list[tuple[list[str], bool, list[str]]]:
         j += 1
         positionals = []
         each_branch = False
+        tags = False
         literal = False
         while j < len(tokens):
             arg = tokens[j]
@@ -119,17 +160,22 @@ def _pushes(tokens: list[str]) -> list[tuple[list[str], bool, list[str]]]:
                 positionals.append(arg)
             elif arg == "--":
                 literal = True
-            elif arg in _ALL_BRANCH_OPTS:
+            elif _is_option(arg, _ALL_BRANCH_OPTS):
                 each_branch = True
-            elif arg in _PUSH_VALUE_OPTS or (
+            elif _is_option(arg, {"--no-tags"}):
+                tags = False
+            elif _is_option(arg, {"--tags"}):
+                tags = True
+            elif _is_option(arg, _PUSH_VALUE_OPTS) or (
                 arg.startswith("-") and arg[1:2] not in ("", "-") and arg.find("o", 1) == len(arg) - 1
             ):
                 # A group of short options that ends in `o` takes the next argument.
                 j += 1
             elif not arg.startswith("-"):
                 positionals.append(arg)
-        # First positional is the remote; the rest are refspecs.
-        pushes.append((positionals[1:], each_branch, folders))
+        # First positional is the remote; the rest are refspecs. `--tags` is a refspec of its own.
+        refspecs = positionals[1:] + (["refs/tags/*"] if tags else [])
+        pushes.append((refspecs, each_branch, folders, settings))
     return pushes
 
 
@@ -143,8 +189,16 @@ def _destination(refspec: str) -> str:
     return dest
 
 
+def _covers_main(refspec: str) -> bool:
+    """`main`, a pattern that matches `refs/heads/main`, or the empty destination of `:`, which pushes each matching branch."""
+    full = (refspec[1:] if refspec.startswith("+") else refspec).rsplit(":", 1)[-1]
+    if "*" in full:
+        return fnmatch.fnmatchcase("refs/heads/main", full)
+    return _destination(refspec) in ("main", "")
+
+
 def _lands_on_main(pushes, project_dir: str) -> bool:
-    for refspecs, each_branch, folders in pushes:
+    for refspecs, each_branch, folders, settings in pushes:
         if each_branch:
             return True
         folder = project_dir
@@ -157,7 +211,7 @@ def _lands_on_main(pushes, project_dir: str) -> bool:
 
         for refspec in refspecs:
             dest = _destination(refspec)
-            if dest == "main":
+            if _covers_main(refspec):
                 return True
             if ":" not in refspec and dest in ("HEAD", "@"):
                 if branch is None:
@@ -165,7 +219,9 @@ def _lands_on_main(pushes, project_dir: str) -> bool:
                 if branch == "main":
                     return True
         if not refspecs:
-            # Implicit: the current branch and its upstream decide.
+            # Implicit: `push.default=matching` pushes each branch; else the current branch and its upstream decide.
+            if run(["git", *settings, "config", "push.default"], folder) == "matching":
+                return True
             upstream = run(
                 ["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
                 folder,

@@ -33,15 +33,16 @@ Rules for scope:
 
 - The source decides what the plan delivers. The plan decides how.
 - Fail the scope check only for a new deliverable. Do not fail it for a means that the plan uses to deliver a sourced deliverable.
+- A record that the project requires for each change, such as a decision-log entry, is not a new deliverable.
 - The plan can include a direct dependency. A direct dependency is existing code that the deliverable calls or uses, and that must change for the deliverable to work.
 
 Do these steps in this sequence:
 
 Step 1. Scope check. Give PASS or FAIL. For each new deliverable, give the `file:line`.
 
-Step 2. For each requirement ID, give PASS or FAIL. A PASS has four conditions. The requirement is clear. It has one SHALL. It has a verification method. It agrees with the source.
+Step 2. For each requirement ID, give PASS or FAIL. A PASS has three conditions. The requirement is clear. It has a verification method. It agrees with the source.
 
-Step 3. Find each requirement in the source that the plan does not have. Quote the source text.
+Step 3. Read the `## Coverage` table of `proposal.md`. Find each requirement in the source that the plan does not have. An item that the table leaves out is a missing requirement, unless the source permits it. Quote the source text.
 
 Definition of Done: the scope is PASS and each requirement is PASS. Step 3 finds no missing requirement, and no P1 or P2 finding in the plan is open. A missing requirement is a P1 finding.
 
@@ -105,7 +106,7 @@ Rules for a verification pass:
 - For each open finding, give FIXED, WAIVED or OPEN, with the `file:line`.
 - A finding whose disposition says the owner waived it, with a reason, is WAIVED. WAIVED counts as closed.
 - Do not do a new search for problems. Examine only the open findings and the text that changed to fix them.
-- A new problem can be in text that earlier passes saw and the fix did not change. Report it as "logged", not as a finding.
+- A new problem can be in text that earlier passes saw and the fix did not change. A new introduced P1 in text that an earlier pass saw and the fix did not change is a finding. A new P2 or P3 in that text is logged: report it as "logged", not as a finding.
 - A finding gives the requirement ID or criterion, the severity (P1, P2 or P3), "introduced" or "pre-existing", the `file:line`, and the correction.
 - A blocking finding is an introduced P1 or P2. If it is in the class of a finding fixed in an earlier pass, label it "repeated class".
 - The author stops the review on a "repeated class" finding or on the fifth failed pass. A stop closes the PR if one is open, keeps the branch and sends the work back to the plan.

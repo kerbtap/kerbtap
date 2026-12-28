@@ -148,6 +148,60 @@ CASES = [
     ("push -vo ci.skip origin on main → deny", "main", False, "git push -vo ci.skip origin", True),
     ("push origin feature -vo main on feature → silent", "feature", False,
      "git push origin feature -vo main", False),
+    # A redirect.
+    ("push origin 2>&1 | tail -3 on main → deny", "main", False, "git push origin 2>&1 | tail -3", True),
+    ("push origin 2>&1 on main → deny", "main", False, "git push origin 2>&1", True),
+    ("push -u origin 2>/dev/null on main → deny", "main", False, "git push -u origin 2>/dev/null", True),
+    ("push &>/dev/null origin on main → deny", "main", False, "git push &>/dev/null origin", True),
+    ("push 2>/dev/null origin main on feature → deny", "feature", False,
+     "git push 2>/dev/null origin main", True),
+    ("push origin 2>&1 on feature → silent", "feature", False, "git push origin 2>&1", False),
+    ("push origin feature > main on feature → silent", "feature", False,
+     "git push origin feature > main", False),
+    # A shortened option.
+    ("push --mirr → deny", "feature", False, "git push --mirr origin", True),
+    ("push --al → deny", "feature", False, "git push --al origin", True),
+    ("push --bran → deny", "feature", False, "git push --bran origin", True),
+    ("push --recurse-submodules check on main → deny", "main", False,
+     "git push --recurse-submodules check origin", True),
+    ("push --push-opt x on main → deny", "main", False, "git push --push-opt x origin", True),
+    ("push --recurse-submodules check on feature → silent", "feature", False,
+     "git push --recurse-submodules check origin", False),
+    ("push --push-opt x on feature → silent", "feature", False, "git push --push-opt x origin", False),
+    # A refspec that covers main.
+    ("refspec : → deny", "feature", False, "git push origin :", True),
+    ("refspec +: → deny", "feature", False, "git push origin +:", True),
+    ("refspec refs/heads/*:refs/heads/* → deny", "feature", False,
+     "git push origin 'refs/heads/*:refs/heads/*'", True),
+    ("refspec refs/heads/m*:refs/heads/m* → deny", "feature", False,
+     "git push origin 'refs/heads/m*:refs/heads/m*'", True),
+    ("refspec refs/*:refs/* → deny", "feature", False, "git push origin 'refs/*:refs/*'", True),
+    ("refspec refs/heads/feat*:refs/heads/feat* → silent", "feature", False,
+     "git push origin 'refs/heads/feat*:refs/heads/feat*'", False),
+    ("refspec refs/tags/* → silent", "feature", False, "git push origin 'refs/tags/*'", False),
+    # push.default is matching.
+    ("-c push.default=matching, plain push on feature → deny", "feature", False,
+     "git -c push.default=matching push", True),
+    ("-c push.default=current, plain push on feature → silent", "feature", False,
+     "git -c push.default=current push", False),
+    # Only tags.
+    ("push --tags on main → silent", "main", False, "git push --tags", False),
+    ("push origin --tags on main → silent", "main", False, "git push origin --tags", False),
+    ("push --tags origin main → deny", "feature", False, "git push --tags origin main", True),
+    ("push origin --tags --no-tags on main → deny", "main", False,
+     "git push origin --tags --no-tags", True),
+    ("push origin --no-tags --tags on main → silent", "main", False,
+     "git push origin --no-tags --tags", False),
+    # Operators and file descriptors.
+    ("push origin &&>/dev/null echo done on main → deny", "main", False,
+     "git push origin &&>/dev/null echo done", True),
+    ("push -o 2 >/dev/null origin main on feature → deny", "feature", False,
+     "git push -o 2 >/dev/null origin main", True),
+    ("push origin 2, backslash-newline, >&1 on main → deny", "main", False, "git push origin 2\\\n>&1", True),
+    ("push origin 2 >/dev/null on main → silent", "main", False, "git push origin 2 >/dev/null", False),
+    # A pattern is compared with the full name.
+    ("refspec refs/heads/*:refs/heads/refs/* on feature → silent", "feature", False,
+     "git push origin 'refs/heads/*:refs/heads/refs/*'", False),
 ]
 
 
@@ -256,6 +310,33 @@ def check_cursor_command_folder_is_judged():
     return None if not problems else "FAIL: check_cursor_command_folder_is_judged\n  " + "; ".join(problems)
 
 
+def check_push_default_matching_in_repository():
+    """A plain push on `feature` is denied when the repository sets push.default=matching, and allowed when it sets current."""
+    problems = []
+    for value, want in (("matching", True), ("current", False)):
+        with tempfile.TemporaryDirectory() as tmp:
+            _make_repo(tmp, "feature")
+            _git(["config", "push.default", value], tmp)
+            got = _run_hook(tmp, "git push")
+            if got != want:
+                problems.append(f"push.default={value}: expected denied={want}, got {got}")
+    return None if not problems else "FAIL: check_push_default_matching_in_repository\n  " + "; ".join(problems)
+
+
+def check_only_push_default_setting_is_kept():
+    """Of the `-c` settings, only `push.default` is kept: another one can hold a credential."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("main_branch_push_guard", HOOK)
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    command = "git -c http.extraHeader=x -c Push.Default=matching push"
+    settings = guard._pushes(guard._tokenize(command))[0][3]
+    if settings == ["-c", "Push.Default=matching"]:
+        return None
+    return f"FAIL: check_only_push_default_setting_is_kept\n  settings={settings}"
+
+
 def main():
     failures = []
     for desc, ok, detail in _worktree_cases():
@@ -285,13 +366,16 @@ def main():
     else:
         print("pass: check_deny_logged_to_old_folder")
 
-    for check in (check_cursor_shell_call_denies, check_cursor_command_folder_is_judged, check_dash_c_folder):
+    for check in (
+        check_cursor_shell_call_denies, check_cursor_command_folder_is_judged, check_dash_c_folder,
+        check_push_default_matching_in_repository, check_only_push_default_setting_is_kept,
+    ):
         problem = check()
         if problem:
             failures.append(problem)
         else:
             print(f"pass: {check.__name__}")
-    total = 2 + len(CASES) + 5 + 2
+    total = 2 + len(CASES) + 5 + 4
     if failures:
         print("\n".join(failures), file=sys.stderr)
         print(f"\n{len(failures)}/{total} case(s) failed", file=sys.stderr)

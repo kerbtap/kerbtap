@@ -20,12 +20,18 @@ Verification: inspection of the review prompts in `global/review/review-contract
 
 ### Requirement: REV-002 What versus how
 The plan review SHALL fail scope only for a new deliverable, never for a means the plan chose to deliver a
-sourced one: the source decides what is delivered, the plan decides how.
-Verification: inspection of the plan-review prompt in `global/review/review-contract.md`.
+sourced one or for a record that the project requires for each change: the source decides what is delivered, the
+plan decides how.
+Verification: `python3 scripts/test_review_brief.py`; inspection of the plan-review prompt in `global/review/review-contract.md`.
 
 #### Scenario: Plan adds a telemetry line to measure a sourced change
 - **WHEN** the plan adds a mechanism that serves a sourced deliverable
 - **THEN** the scope check does not fail on it
+
+#### Scenario: Plan adds the record that the project requires
+- **WHEN** a pass 1 plan brief is built
+- **THEN** it says that a record the project requires for each change, such as a decision-log entry, is not a new deliverable
+`Verification: test_contract_scope_and_shall_rules`
 
 ### Requirement: REV-003 Plan review
 The plan review SHALL receive the proposal (the brief), the specs and `tasks.md`, and return a scope PASS or FAIL
@@ -220,3 +226,21 @@ Verification: `python3 scripts/test_review_brief.py`.
 - **WHEN** a code brief is built for pass 1 and for pass 2
 - **THEN** both carry the spec-changes section and the P1 rule
 `Verification: test_code_brief_carries_spec_rule`
+
+### Requirement: REV-018 A new P1 in old text blocks a later review
+The `## pass2` rules of `global/review/review-contract.md` SHALL make a new introduced P1 a finding that blocks, also when it is in text that earlier passes saw and the fix did not change.
+Verification: `python3 scripts/test_review_brief.py`.
+
+#### Scenario: pass 2 brief
+- **WHEN** a plan brief and a code brief are built for pass 2
+- **THEN** each one says that such a P1 is a finding, and that a P2 or P3 in that text is "logged"
+`Verification: test_pass2_new_p1_blocks`
+
+### Requirement: REV-019 The script owns the SHALL count
+Step 2 of the plan review in `global/review/review-contract.md` SHALL give the conditions of a PASS without a count of the SHALLs.
+Verification: `python3 scripts/test_review_brief.py`.
+
+#### Scenario: pass 1 plan brief
+- **WHEN** a pass 1 plan brief is built
+- **THEN** Step 2 names three conditions and has no `SHALL`
+`Verification: test_contract_scope_and_shall_rules`
