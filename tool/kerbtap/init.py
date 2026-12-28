@@ -40,7 +40,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from kerbtap.claude_md import block_body, governor_block, merge_brief, pending_rel, write_pending
+from kerbtap.claude_md import MergeError, block_body, governor_block, merge_brief, pending_rel, write_pending
 from kerbtap.git_hook import GitHookError
 from kerbtap.git_hook import install as git_hook_install
 from kerbtap.hook_python import hook_python_problem
@@ -837,8 +837,8 @@ def init(
                         result.claude_md_pending = write_pending(
                             repo, merge_brief(repo.name, original, block)
                         )
-                    except OSError as exc:
-                        raise InitError(f"cannot write {repo / pending_rel(repo)}: {exc}") from exc
+                    except MergeError as exc:
+                        raise InitError(str(exc)) from exc
             continue
         text = _rename_bypasses(src.read_text(encoding="utf-8"), resolved_prefix)
         if name == "CLAUDE.md":

@@ -10,7 +10,9 @@ the backup, while this code printed "CLAUDE.md is unchanged". Both are bound bel
 
 from __future__ import annotations
 
+import os
 import subprocess
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -301,3 +303,162 @@ def test_merge_keeps_a_file_that_names_the_sentinel(tmp_path: Path):
 
     assert result.applied
     assert (repo / "CLAUDE.md").read_text(encoding="utf-8").startswith(original)
+
+
+# --- no copy of an excluded CLAUDE.md can be added -----------------------------------
+
+MARKER = "PRIVATE-MARKER-7f3a91c2-do-not-publish"
+MARKED = ORIGINAL + f"\n{MARKER}\n"
+
+
+def _excluded_repo(tmp_path: Path, text: str = MARKED, state: str | None = None) -> Path:
+    repo = _git_repo(tmp_path)
+    (repo / ".git" / "info" / "exclude").write_text("CLAUDE.md\n.claude/\n", encoding="utf-8")
+    (repo / "CLAUDE.md").write_text(text, encoding="utf-8")
+    if state:
+        (repo / state).mkdir()
+    return repo
+
+
+def _exposed(repo: Path) -> list[str]:
+    """Files that `git add -n .` lists and that hold the marker."""
+    out = subprocess.run(
+        ["git", "add", "-n", "."], cwd=repo, check=True, capture_output=True, text=True
+    ).stdout
+    listed = [line.split("'")[1] for line in out.splitlines() if line.startswith("add '")]
+    return [
+        rel
+        for rel in listed
+        if (repo / rel).is_file() and MARKER in (repo / rel).read_text(encoding="utf-8", errors="replace")
+    ]
+
+
+@pytest.mark.parametrize("state", [".kerbtap", ".governor"])
+def test_no_copy_of_an_excluded_claude_md_can_be_added(tmp_path: Path, capsys, state: str):
+    repo = _excluded_repo(tmp_path, state=state if state == ".governor" else None)
+
+    init(repo, source_repo=REPO_ROOT, run_tests=False)
+    assert (repo / state / "pending" / "claude-md.md").is_file()
+    assert _exposed(repo) == []
+
+    capsys.readouterr()
+    assert main(["merge-claude-md", str(repo), "--source", str(REPO_ROOT)]) == 0
+    printed = capsys.readouterr().out
+    assert _exposed(repo) == []
+
+    line = next(l for l in printed.splitlines() if l.strip().startswith("backup"))
+    backup = Path(line.split(None, 1)[1].strip())
+    assert backup.parent == repo / state / "pending"
+    assert MARKER in backup.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("state", [".kerbtap", ".governor"])
+def test_no_proposal_of_an_excluded_claude_md_can_be_added(tmp_path: Path, state: str):
+    repo = _excluded_repo(tmp_path, state=state if state == ".governor" else None)
+    assert main(["merge-claude-md", str(repo), "--source", str(REPO_ROOT), "--no-apply"]) == 0
+    proposal = repo / state / "pending" / "claude-md.proposal.md"
+    assert MARKER in proposal.read_text(encoding="utf-8")
+    assert _exposed(repo) == []
+
+    bad = f"{MARKED}\n{BEGIN}\na\n{END}\n\n{BEGIN}\nb\n"
+    (tmp_path / "second").mkdir()
+    refused = _excluded_repo(tmp_path / "second", text=bad, state=state if state == ".governor" else None)
+    result = merge_claude_md(refused, BLOCK)
+    assert result.proposal_path and result.proposal_path.is_file()
+    assert _exposed(refused) == []
+
+
+def test_an_empty_pending_ignore_file_does_not_expose_a_copy(tmp_path: Path):
+    repo = _excluded_repo(tmp_path)
+    pending = repo / ".kerbtap" / "pending"
+    pending.mkdir(parents=True)
+    (pending / ".gitignore").write_text("", encoding="utf-8")
+
+    result = merge_claude_md(repo, BLOCK)
+
+    assert result.applied
+    assert _exposed(repo) == []
+
+
+@pytest.mark.parametrize("link", ["state", "pending"])
+def test_merge_refuses_a_linked_pending_folder(tmp_path: Path, caplog, link: str):
+    repo = _excluded_repo(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    if link == "state":
+        linked = repo / ".kerbtap"
+        linked.symlink_to(outside, target_is_directory=True)
+    else:
+        (repo / ".kerbtap").mkdir()
+        linked = repo / ".kerbtap" / "pending"
+        linked.symlink_to(outside, target_is_directory=True)
+
+    assert main(["merge-claude-md", str(repo), "--source", str(REPO_ROOT)]) == 2
+
+    assert str(linked) in caplog.text
+    assert list(outside.iterdir()) == []
+    assert (repo / "CLAUDE.md").read_text(encoding="utf-8") == MARKED
+
+
+class _FixedClock(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return cls(2026, 1, 1, tzinfo=tz)
+
+
+_BACKUP_NAME = "CLAUDE.md.governor-backup-20260101T000000Z"
+
+
+@pytest.mark.parametrize(
+    "kind, name",
+    [
+        ("symlink", "claude-md.md"),
+        ("hardlink", "claude-md.md"),
+        ("symlink", _BACKUP_NAME),
+        ("hardlink", _BACKUP_NAME),
+        ("symlink", "claude-md.proposal.md"),
+        ("hardlink", "claude-md.proposal.md"),
+        ("symlink", ".gitignore"),
+    ],
+)
+def test_a_link_at_a_copy_does_not_redirect_it(tmp_path: Path, monkeypatch, kind: str, name: str):
+    monkeypatch.setattr("kerbtap.claude_md.datetime", _FixedClock)
+    repo = _excluded_repo(tmp_path)
+    addable = repo / "addable.txt"
+    addable.write_text("addable\n", encoding="utf-8")
+    pending = repo / ".kerbtap" / "pending"
+    pending.mkdir(parents=True)
+    if kind == "symlink":
+        (pending / name).symlink_to(addable)
+    else:
+        os.link(addable, pending / name)
+
+    args = ["merge-claude-md", str(repo), "--source", str(REPO_ROOT)]
+    assert main([*args, "--no-apply"] if name == "claude-md.proposal.md" else args) == 0
+
+    assert addable.read_text(encoding="utf-8") == "addable\n"
+    assert _exposed(repo) == []
+
+
+@pytest.mark.parametrize("name", ["claude-md.md", "claude-md.proposal.md", _BACKUP_NAME])
+def test_merge_reports_a_copy_it_cannot_write(tmp_path: Path, monkeypatch, caplog, name: str):
+    monkeypatch.setattr("kerbtap.claude_md.datetime", _FixedClock)
+    repo = _excluded_repo(tmp_path)
+    pending = repo / ".kerbtap" / "pending"
+    pending.mkdir(parents=True)
+    (pending / "CLAUDE.md.governor-backup-20250101T000000Z").write_text(MARKED, encoding="utf-8")
+    real = Path.write_bytes
+
+    def failing(self: Path, data):
+        if self.name == name:
+            raise OSError("disk full")
+        return real(self, data)
+
+    monkeypatch.setattr(Path, "write_bytes", failing)
+    args = ["merge-claude-md", str(repo), "--source", str(REPO_ROOT)]
+
+    assert main([*args, "--no-apply"] if name == "claude-md.proposal.md" else args) == 2
+
+    assert name in caplog.text
+    assert (repo / "CLAUDE.md").read_text(encoding="utf-8") == MARKED
+    assert _exposed(repo) == []

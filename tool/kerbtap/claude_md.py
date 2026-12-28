@@ -14,7 +14,9 @@ than rewritten:
 * no barred honesty term is introduced that the original did not already carry.
 
 A proposal failing any of those is refused and kept under ``<state folder>/pending/`` for a
-human to read. The original is never touched except through a backup.
+human to read. The original is never touched except through a backup, which is kept in the
+same folder. Every copy of the text of ``CLAUDE.md`` goes there, and that folder ignores
+itself, so ``git add .`` cannot publish a copy of a ``CLAUDE.md`` the repository excludes.
 """
 
 from __future__ import annotations
@@ -222,19 +224,50 @@ class MergeResult:
     unchanged: bool = False
 
 
+def _write_copy(path: Path, data: bytes, *, stat_from: Path | None = None) -> Path:
+    """Write one copy of ``CLAUDE.md`` text to ``path`` in ``<state folder>/pending/``.
+
+    Every copy goes through here. The folder ignores itself, so ``git add .`` cannot publish
+    a copy of a ``CLAUDE.md`` the repository excludes. A rule that already works is left
+    alone; any other ``.gitignore`` is replaced. The copy's own name is removed before the
+    write, so a link at that name loses the name and its target does not change.
+    """
+    pending = path.parent
+    for folder in (pending.parent, pending):
+        if folder.is_symlink():
+            raise MergeError(f"{folder} is a symbolic link; nothing was written. Remove it and re-run.")
+    ignore = pending / ".gitignore"
+    try:
+        pending.mkdir(parents=True, exist_ok=True)
+        if ignore.is_symlink() or not ignore.is_file() or ignore.read_text(encoding="utf-8").splitlines() != ["*"]:
+            ignore.unlink(missing_ok=True)
+            ignore.write_bytes(b"*\n")
+        path.unlink(missing_ok=True)
+        path.write_bytes(data)
+        if stat_from is not None:
+            shutil.copystat(stat_from, path)
+    except (OSError, UnicodeDecodeError) as exc:
+        raise MergeError(f"cannot write {path}: {exc}") from exc
+    return path
+
+
 def write_pending(repo: Path, brief: str) -> Path:
     """Park the brief for a later merge; returns its path."""
-    pending = repo / pending_rel(repo)
-    pending.parent.mkdir(parents=True, exist_ok=True)
-    pending.write_text(brief, encoding="utf-8")
-    return pending
+    return _write_copy(repo / pending_rel(repo), brief.encode("utf-8"))
 
 
-def _backup(path: Path) -> Path:
+def _write_proposal(repo: Path, proposal: str) -> Path:
+    return _write_copy(repo / proposal_rel(repo), proposal.encode("utf-8"))
+
+
+def _backup(repo: Path, path: Path) -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    backup = path.with_name(f"{path.name}.governor-backup-{stamp}")
-    shutil.copy2(path, backup)
-    return backup
+    backup = (repo / pending_rel(repo)).parent / f"{path.name}.governor-backup-{stamp}"
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise MergeError(f"cannot read {path}: {exc}") from exc
+    return _write_copy(backup, data, stat_from=path)
 
 
 def merge_claude_md(
@@ -267,20 +300,14 @@ def merge_claude_md(
     result.check = check
 
     if not check.ok:
-        proposal_path = repo / proposal_rel(repo)
-        proposal_path.parent.mkdir(parents=True, exist_ok=True)
-        proposal_path.write_text(proposal, encoding="utf-8")
-        result.proposal_path = proposal_path
+        result.proposal_path = _write_proposal(repo, proposal)
         return result
 
     if not apply:
-        proposal_path = repo / proposal_rel(repo)
-        proposal_path.parent.mkdir(parents=True, exist_ok=True)
-        proposal_path.write_text(proposal, encoding="utf-8")
-        result.proposal_path = proposal_path
+        result.proposal_path = _write_proposal(repo, proposal)
         return result
 
-    result.backup = _backup(target)
+    result.backup = _backup(repo, target)
     target.write_text(proposal if proposal.endswith("\n") else proposal + "\n", encoding="utf-8")
     result.applied = True
     result.pending_path.unlink(missing_ok=True)
