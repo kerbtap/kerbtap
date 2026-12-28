@@ -65,6 +65,7 @@ try:
         is_git_commit,
         read_payload,
         run,
+        shell_call,
         staged_paths,
         state_folder,
     )
@@ -165,13 +166,12 @@ def main() -> None:
     if data is None:
         sys.exit(0)
 
-    if data.get("tool_name") != "Bash":
+    call = shell_call(data)
+    if call is None:
         sys.exit(0)
-
-    command = data.get("tool_input", {}).get("command", "")
     # The shell's directory, not the project root: a commit made in a linked worktree
     # lands that worktree's index, which the project root's index says nothing about.
-    cwd = data.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or "."
+    command, cwd = call
 
     verb = commit_creating_verb(command)
     if verb:

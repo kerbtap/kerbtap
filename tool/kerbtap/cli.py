@@ -92,6 +92,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Put src/, tests/ and .py on the review gate. Omitted by default.",
     )
+    ini.add_argument(
+        "--codex",
+        action="store_true",
+        help="Also install the project tier for Codex: .codex/hooks.json, .agents/skills/, .codex/agents/ and "
+             "AGENTS.md (only when there is none). Without it, init reads and writes no Codex file.",
+    )
     ini.add_argument("-v", "--verbose", action="store_true", help="Verbose (DEBUG) logging.")
 
     ghk = sub.add_parser(
@@ -120,6 +126,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Repository (default: current directory).",
     )
     doc.add_argument("-v", "--verbose", action="store_true", help="Verbose (DEBUG) logging.")
+
+    rvb = sub.add_parser(
+        "review-brief",
+        help="Run the packaged review_brief.py (brief, scope, required, log) with the same arguments and exit code.",
+    )
+    rvb.add_argument("review_brief_args", nargs=argparse.REMAINDER, metavar="ARGS", help="Passed on unchanged.")
 
     mac = sub.add_parser(
         "install-machine",
@@ -388,6 +400,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
             run_tests=not args.no_tests,
             with_code_review_graph=args.with_code_review_graph,
             review_code=args.review_code,
+            codex=args.codex,
         )
     except InitError as exc:
         logger.error("Install failed: %s", exc)
@@ -405,6 +418,11 @@ def _cmd_init(args: argparse.Namespace) -> int:
           f"{len(result.unchanged)} already current")
     if result.settings_backup:
         print(f"  settings.json   merged; previous file kept at {result.settings_backup}")
+    if args.codex:
+        print("  codex           .codex/hooks.json, .codex/agents/, .agents/skills/ and AGENTS.md installed. "
+              "Trust the project in Codex, then review the hooks with /hooks.")
+        if result.codex_backup:
+            print(f"  hooks.json      merged; previous file kept at {result.codex_backup}")
     if result.dropped:
         # Say what was left out. A silent omission reads as coverage.
         print(f"  gates dropped   {', '.join(sorted(result.dropped))} (no matching surface in this repo)")
@@ -472,6 +490,18 @@ def _cmd_git_hook(args: argparse.Namespace) -> int:
         logger.error("Git hook %s failed: %s", args.action, exc)
         return 2
     return 0
+
+
+def _cmd_review_brief(args: argparse.Namespace) -> int:
+    script = default_source_repo() / "global" / "review" / "review_brief.py"
+    if not script.is_file():
+        logger.error("review-brief: %s does not exist. Reinstall kerbtap, or run it from a kerbtap checkout.", script)
+        return 2
+    try:
+        return subprocess.run([sys.executable, str(script), *args.review_brief_args], check=False).returncode
+    except OSError as exc:
+        logger.error("review-brief: cannot run %s: %s", script, exc)
+        return 2
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:
@@ -670,6 +700,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_doctor(args)
     if args.command == "install-machine":
         return _cmd_install_machine(args)
+    if args.command == "review-brief":
+        return _cmd_review_brief(args)
     if args.command == "merge-claude-md":
         return _cmd_merge_claude_md(args)
     if args.command == "generate":

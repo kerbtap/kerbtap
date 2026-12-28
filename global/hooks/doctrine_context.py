@@ -46,7 +46,10 @@ def main() -> None:
     heading = first_heading(doctrine)
     if heading is None or user_holds(heading):
         sys.exit(0)
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": doctrine}}))
+    if os.environ.get("COPILOT_PROJECT_DIR"):
+        print(json.dumps({"additionalContext": doctrine}))
+    else:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": doctrine}}))
     sys.exit(0)
 
 

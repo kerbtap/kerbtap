@@ -13,8 +13,18 @@ Non-blocking. Surfaces line numbers so the damage is caught in the same turn.
 Plain file/content scan — no intent guessing.
 """
 import json
+import os
 import re
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+try:
+    from commit_scope import patch_files
+except ImportError:  # pragma: no cover - the engine is missing
+    def patch_files(tool_input):
+        return []
 
 # Only scan human-readable text; skip lockfiles/binaries.
 TEXT_EXTENSIONS = (
@@ -92,44 +102,61 @@ def scan(content):
     return hits
 
 
+def _written_paths(data):
+    """The files this call wrote: ``file_path`` or ``path``, else each file of an apply_patch text.
+
+    A patch path is relative to the payload ``cwd``.
+    """
+    tool_input = data.get("tool_input")
+    if isinstance(tool_input, dict) and (tool_input.get("file_path") or tool_input.get("path")):
+        file_path = tool_input.get("file_path") or tool_input.get("path")
+        return [file_path] if isinstance(file_path, str) else []
+    cwd = data.get("cwd")
+    return [
+        os.path.join(cwd, path) if isinstance(cwd, str) and cwd else path
+        for path, _added in patch_files(tool_input)
+    ]
+
+
 def main():
     try:
         data = json.load(sys.stdin)
     except (json.JSONDecodeError, ValueError):
         sys.exit(0)
-
-    if data.get("tool_name", "") not in ("Edit", "Write"):
+    if not isinstance(data, dict):
         sys.exit(0)
 
-    file_path = data.get("tool_input", {}).get("file_path", "")
-    if not file_path or not file_path.endswith(TEXT_EXTENSIONS):
+    if data.get("tool_name", "") not in ("Edit", "Write", "apply_patch"):
         sys.exit(0)
 
-    try:
-        with open(file_path, encoding="utf-8") as fh:
-            content = fh.read()
-    except (OSError, UnicodeDecodeError):
+    blocks = []
+    for file_path in _written_paths(data):
+        if not file_path.endswith(TEXT_EXTENSIONS):
+            continue
+        try:
+            with open(file_path, encoding="utf-8") as fh:
+                content = fh.read()
+        except (OSError, UnicodeDecodeError):
+            continue
+        hits = scan(content)
+        if hits:
+            lines = "\n".join(
+                f"  L{lineno}: {snippet!r} ({reason})" for lineno, snippet, reason in hits
+            )
+            blocks.append(f"POSSIBLE MANGLED TEXT in {file_path}:\n{lines}")
+    if not blocks:
         sys.exit(0)
 
-    hits = scan(content)
-    if not hits:
-        sys.exit(0)
-
-    lines = "\n".join(
-        f"  L{lineno}: {snippet!r} ({reason})" for lineno, snippet, reason in hits
-    )
     warning = (
-        f"POSSIBLE MANGLED TEXT in {file_path}:\n{lines}\n\n"
+        "\n\n".join(blocks) + "\n\n"
         "Check these are intentional — sed/regex bulk renames and sub-agent "
         "edits have produced doubled words and product-name typos before. "
         "Fix in this turn if mangled."
     )
-    output = {
-        "hookSpecificOutput": {
-            "hookEventName": "PostToolUse",
-            "additionalContext": warning,
-        }
-    }
+    if os.environ.get("COPILOT_PROJECT_DIR"):
+        output = {"additionalContext": warning}
+    else:
+        output = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": warning}}
     print(json.dumps(output))
     sys.exit(0)
 

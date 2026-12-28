@@ -589,8 +589,22 @@ def check_shadow_mode_allows_and_logs(tmp):
     return _shadow_failure(out, _gate_log(tmp))
 
 
+def check_cursor_shell_call_is_judged(tmp):
+    """OH-001: a `Shell` call with an empty cwd gets the warning a `Bash` call gets."""
+    _init(tmp)
+    _stage(tmp, TRACKED)
+    payload = json.dumps({"tool_name": "Shell", "tool_input": {"command": "git commit -m x"}, "cwd": ""})
+    env = {k: v for k, v in os.environ.items() if k != "COPILOT_PROJECT_DIR"}
+    env["CLAUDE_PROJECT_DIR"] = tmp
+    proc = subprocess.run([sys.executable, str(HOOK)], input=payload, text=True, capture_output=True, env=env)
+    if not _fired(proc.stdout):
+        return f"stdout={proc.stdout!r}"
+    return None
+
+
 CHECKS = [
     ("check_warning_logged_once_per_commit", check_warning_logged_once_per_commit),
+    ("check_cursor_shell_call_is_judged", check_cursor_shell_call_is_judged),
     ("check_default_is_shadow", check_default_is_shadow),
     ("check_malformed_mode_is_shadow", check_malformed_mode_is_shadow),
     ("check_enforce_does_not_block", check_enforce_does_not_block),

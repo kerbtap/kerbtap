@@ -44,7 +44,6 @@ open the other's gate.
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -61,6 +60,7 @@ try:
         landing_blob,
         read_payload,
         record_event,
+        shell_call,
         staged_paths,
         state_folder,
     )
@@ -153,16 +153,15 @@ def main() -> None:
     if data is None:
         sys.exit(0)
 
-    if data.get("tool_name") != "Bash":
+    call = shell_call(data)
+    if call is None:
         sys.exit(0)
-
-    command = data.get("tool_input", {}).get("command", "")
+    # The shell's directory, not the project root: a commit made in a linked worktree
+    # lands that worktree's index, which the project root's index says nothing about.
+    command, cwd = call
     if not is_git_commit(command):
         sys.exit(0)
 
-    # The shell's directory, not the project root: a commit made in a linked worktree
-    # lands that worktree's index, which the project root's index says nothing about.
-    cwd = data.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or "."
     project_dir = commit_repo_dir(command, cwd)
 
     try:

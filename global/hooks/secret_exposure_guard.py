@@ -212,24 +212,47 @@ def _log_deny(directory, gate, reason_code):
         pass
 
 
+def _shell_call(data):
+    """(command, folder) of a Bash or Shell call, or None for any other payload.
+
+    The folder is the first that is not empty: tool_input working_directory, tool_input cwd,
+    the payload cwd, CLAUDE_PROJECT_DIR, then ".". A value that is not a string is skipped.
+    """
+    if not isinstance(data, dict) or data.get("tool_name") not in ("Bash", "Shell"):
+        return None
+    tool_input = data.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return None
+    command = tool_input.get("command")
+    if not isinstance(command, str) or not command:
+        return None
+    for folder in (
+        tool_input.get("working_directory"),
+        tool_input.get("cwd"),
+        data.get("cwd"),
+        os.environ.get("CLAUDE_PROJECT_DIR"),
+    ):
+        if isinstance(folder, str) and folder:
+            return command, folder
+    return command, "."
+
+
 def main() -> None:
     try:
         data = json.load(sys.stdin)
     except (json.JSONDecodeError, ValueError):
         sys.exit(0)
 
-    if data.get("tool_name") != "Bash":
+    call = _shell_call(data)
+    if call is None:
         sys.exit(0)
-
-    command = data.get("tool_input", {}).get("command", "")
-    if not command:
-        sys.exit(0)
+    command, folder = call
 
     reason = check(command)
     if reason is None:
         sys.exit(0)
 
-    _log_deny(data.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or ".", "secret_exposure_guard", "secret-disclosure")
+    _log_deny(folder, "secret_exposure_guard", "secret-disclosure")
     output = {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",

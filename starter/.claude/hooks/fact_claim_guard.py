@@ -61,9 +61,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 try:
-    from commit_scope import check_bypass, record_event
+    from commit_scope import check_bypass, patch_files, record_event
 except ImportError:  # pragma: no cover - the engine is missing
     # Without the log writer no bypass can be recorded, so none clears the gate.
+    def patch_files(tool_input):
+        return []
+
     def record_event(directory, event):
         return False
 
@@ -105,12 +108,27 @@ def _in_scope(file_path: str) -> bool:
     return any(pattern.search(p) for pattern in IN_SCOPE_RES)
 
 
+def _below_root(file_path: str, project_dir: Path) -> str:
+    """The part of an absolute *file_path* below the project root, else *file_path* as given."""
+    if not os.path.isabs(file_path):
+        return file_path
+    # Text first, so a link inside the project keeps its own name; resolve links only if that misses.
+    try:
+        return Path(os.path.normpath(file_path)).relative_to(os.path.normpath(project_dir)).as_posix()
+    except ValueError:
+        pass
+    try:
+        return Path(os.path.realpath(file_path)).relative_to(os.path.realpath(project_dir)).as_posix()
+    except (OSError, ValueError):
+        return file_path
+
+
 def _added_text(data: dict) -> str:
     ti = data.get("tool_input")
     if not isinstance(ti, dict):
         return ""
     parts = []
-    for key in ("new_string", "content"):
+    for key in ("new_string", "content", "new_str", "file_text"):
         if isinstance(ti.get(key), str):
             parts.append(ti[key])
     edits = ti.get("edits")
@@ -176,12 +194,14 @@ def _is_backed(fig: str, rows: list[str]) -> bool:
     return False
 
 
-def _reason(file_path: str, unbacked: list[str]) -> str:
+def _reason(offenders: list[tuple[str, list[str]]]) -> str:
     return (
         "FACT-CLAIM GUARD — unverified empirical claim(s) blocked.\n\n"
-        f"These figures appear in your edit to {file_path} but have no VERIFIED "
-        f"row in {LEDGER_REL}:\n"
-        + "".join(f"  • {f}\n" for f in unbacked)
+        + "".join(
+            f"These figures appear in your edit to {file_path} but have no VERIFIED "
+            f"row in {LEDGER_REL}:\n" + "".join(f"  • {f}\n" for f in unbacked)
+            for file_path, unbacked in offenders
+        )
         + "\nEvery statistic in a fact-facing doc must be backed by a primary "
         "source someone actually checked. Before this can land:\n"
         "  1. Fetch the primary source and copy the VERBATIM line that states "
@@ -208,20 +228,32 @@ def main() -> None:
         sys.exit(0)
 
     tool_input = data.get("tool_input")
-    file_path = tool_input.get("file_path", "") if isinstance(tool_input, dict) else ""
-    if not isinstance(file_path, str) or not file_path or not _in_scope(file_path):
+    file_path = (tool_input.get("file_path") or tool_input.get("path") or "") if isinstance(tool_input, dict) else ""
+    if isinstance(file_path, str) and file_path:
+        targets = [(file_path, _added_text(data))]
+    else:
+        # An apply_patch text: one entry for each file, its path starting at the payload cwd.
+        cwd = data.get("cwd")
+        targets = [
+            (os.path.join(cwd, path) if isinstance(cwd, str) and cwd else path, text)
+            for path, text in patch_files(tool_input)
+        ]
+    cwd = data.get("cwd")
+    project_dir = Path(os.environ.get("CLAUDE_PROJECT_DIR") or (cwd if isinstance(cwd, str) else "") or ".")
+    targets = [(path, text) for path, text in targets if _in_scope(_below_root(path, project_dir))]
+    if not targets:
         sys.exit(0)
 
-    figures = _figures(_added_text(data))
-    if not figures:
+    rows = _ledger_rows(project_dir)
+    offenders = []
+    for path, text in targets:
+        unbacked = [f for f in _figures(text) if not _is_backed(f, rows)]
+        if unbacked:
+            offenders.append((path, unbacked))
+    if not offenders:
         sys.exit(0)
 
-    project_dir = Path(os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or ".")
-    unbacked = [f for f in figures if not _is_backed(f, _ledger_rows(project_dir))]
-    if not unbacked:
-        sys.exit(0)
-
-    reason = _reason(file_path, unbacked)
+    reason = _reason(offenders)
     if os.environ.get(BYPASS_ENV) == "1":
         refusal = check_bypass(
             str(project_dir), GATE, "session-env",

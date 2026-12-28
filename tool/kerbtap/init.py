@@ -150,6 +150,7 @@ class InitResult:
     claude_md_pending: Path | None = None  # an existing CLAUDE.md is waiting for a merge
     claude_md_current: bool = False  # an existing CLAUDE.md already carries this block
     git_hook: str = ""  # the git pre-commit hook path, or why none was installed
+    codex_backup: Path | None = None  # the previous .codex/hooks.json, kept when --codex changed it
 
 
 def derive_prefix(repo: Path) -> str:
@@ -487,6 +488,35 @@ def hook_command(filename: str) -> str:
     return f'python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/{filename}"'
 
 
+def codex_hook_command(filename: str) -> str:
+    """The exact command ``init --codex`` wires for a project hook, and the one ``doctor`` runs.
+
+    Codex sets no project variable and starts a hook in the session's folder, so the command finds the
+    project root itself; the gates read it from ``CLAUDE_PROJECT_DIR``.
+    """
+    return f'export CLAUDE_PROJECT_DIR="$(git rev-parse --show-toplevel)"; python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/{filename}"'
+
+
+def codex_hooks_json(prefix: str, gates: set[str]) -> dict:
+    """The ``.codex/hooks.json`` object for *gates*: the Claude Code wiring with the Codex command and matchers."""
+    wired = json.loads(_settings_json(prefix, gates))["hooks"]
+    return {
+        "hooks": {
+            event: [
+                {
+                    "matcher": entry["matcher"].replace("|MultiEdit", ""),
+                    "hooks": [
+                        {**hook, "command": codex_hook_command(hook["command"].rsplit("/", 1)[-1].rstrip('"'))}
+                        for hook in entry["hooks"]
+                    ],
+                }
+                for entry in entries
+            ]
+            for event, entries in wired.items()
+        }
+    }
+
+
 def _hook_entry(filename: str, timeout: int) -> str:
     return (
         "          {\n"
@@ -662,8 +692,13 @@ def init(
     with_code_review_graph: bool = False,
     git_hook: bool = True,
     review_code: bool = False,
+    codex: bool = False,
 ) -> InitResult:
-    """Install the scaffold into *repo*. Returns what was installed and what was dropped."""
+    """Install the scaffold into *repo*. Returns what was installed and what was dropped.
+
+    With *codex*, the project tier is also installed for Codex: `.codex/hooks.json`, `.agents/skills/`,
+    `.codex/agents/` and an `AGENTS.md` when the repository has none. Without it, no Codex file is read or written.
+    """
     repo = repo.expanduser().resolve()
     if not repo.is_dir():
         raise InitError(f"target is not a directory: {repo}")
@@ -734,6 +769,33 @@ def init(
                 continue
             planned_root[src.relative_to(starter).as_posix()] = src.read_bytes()
 
+    # `--codex`: the same project tier for Codex. The hook files stay in `.claude/hooks/`; Codex gets its
+    # own wiring, a second copy of the skills and its agents. Everything is checked here, before any write.
+    codex_hooks_path = repo / ".codex" / "hooks.json"
+    codex_merged = None
+    agents_md: bytes | None = None
+    if codex:
+        _check_install_path(repo, ".codex/hooks.json")
+        owned = project_hook_files(source_repo)
+        try:
+            codex_merged = merge_hooks(
+                load_settings(codex_hooks_path),
+                codex_hooks_json(resolved_prefix, gates),
+                owned_commands={codex_hook_command(name) for name in owned | set(RETIRED_HOOKS)},
+                owned_files=owned,
+            )
+        except SettingsMergeError as exc:
+            raise InitError(f"cannot merge {codex_hooks_path}: {exc}") from exc
+        for rel, data in planned.items():
+            if rel.startswith("skills/"):
+                planned_root[f".agents/{rel}"] = data
+        for src in sorted((starter / ".codex" / "agents").glob("*.toml")):
+            planned_root[f".codex/agents/{src.name}"] = src.read_bytes()
+        agents_src = starter / "AGENTS.md"
+        if agents_src.is_file() and not (repo / "AGENTS.md").exists():
+            _check_install_path(repo, "AGENTS.md")
+            agents_md = agents_src.read_bytes()
+
     # An existing `.claude/` is merged into, not refused: a file kerbtap does not ship is
     # never touched, and an identical one is left as it is. A file that differs at a path
     # kerbtap ships may be the user's own work, so it stops the install, named, with
@@ -783,8 +845,9 @@ def init(
 
     if (differing or differing_root) and not force:
         listing = "\n  ".join([*differing, *differing_root])
+        where = f"{repo / 'openspec'}, {repo / '.codex'} or {repo / '.agents'}" if codex else str(repo / "openspec")
         raise InitError(
-            f"these files in {target_claude} (or under {repo / 'openspec'}) differ from kerbtap's "
+            f"these files in {target_claude} (or under {where}) differ from kerbtap's "
             f"copies; yours may be your own work, so nothing was written. Diff each one, then "
             f"re-run with --force to overwrite them:\n  {listing}"
         )
@@ -810,6 +873,20 @@ def init(
         except OSError as exc:
             raise InitError(f"cannot write {dest}: {exc}") from exc
         (result.overwritten if rel in differing_root else result.installed).append(rel)
+
+    if codex_merged is not None:
+        existed = codex_hooks_path.exists()
+        try:
+            result.codex_backup = write_settings(codex_hooks_path, codex_merged)
+        except OSError as exc:
+            raise InitError(f"cannot write {codex_hooks_path}: {exc}") from exc
+        (result.installed if result.codex_backup or not existed else result.unchanged).append(".codex/hooks.json")
+    if agents_md is not None:
+        try:
+            (repo / "AGENTS.md").write_bytes(agents_md)
+        except OSError as exc:
+            raise InitError(f"cannot write {repo / 'AGENTS.md'}: {exc}") from exc
+        result.installed.append("AGENTS.md")
 
     if merged_settings is None:
         settings_path.write_text(settings_text, encoding="utf-8")

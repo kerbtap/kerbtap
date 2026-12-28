@@ -144,12 +144,11 @@ def main() -> None:
 
     project_dir = os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or "."
 
-    output = {
-        "hookSpecificOutput": {
-            "hookEventName": "SessionStart",
-            "additionalContext": build_context(project_dir),
-        }
-    }
+    text = build_context(project_dir)
+    if os.environ.get("COPILOT_PROJECT_DIR"):
+        output = {"additionalContext": text}
+    else:
+        output = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
     print(json.dumps(output))
     sys.exit(0)
 

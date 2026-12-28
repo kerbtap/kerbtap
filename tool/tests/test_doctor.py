@@ -204,21 +204,91 @@ def test_git_adapter_silent(tmp_path: Path) -> None:
     assert code == 1
 
 
-def test_runs_wired_command(tmp_path: Path) -> None:
-    repo = _install(tmp_path)
-    copy = repo / ".claude" / "hooks" / "review_copy.py"
-    copy.write_text(_hook(repo, REVIEW).read_text(encoding="utf-8"), encoding="utf-8")
-    _allowing_hook(copy)
+def _edit_settings(repo: Path, change) -> None:
     settings = repo / ".claude" / "settings.json"
     data = json.loads(settings.read_text(encoding="utf-8"))
-    for entry in data["hooks"]["PreToolUse"]:
-        for hook in entry["hooks"]:
-            if f"{REVIEW}.py" in hook["command"]:
-                hook["command"] = f'python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/review_copy.py" # {REVIEW}.py'
+    change(data["hooks"]["PreToolUse"])
     settings.write_text(json.dumps(data), encoding="utf-8")
-    results, _ = _results(repo)
-    assert results[REVIEW] == "silent"
-    assert _hook(repo, REVIEW).read_text(encoding="utf-8") != ALLOW_SCRIPT
+
+
+def _set_review_command(repo: Path, command: str) -> None:
+    def change(blocks: list) -> None:
+        for entry in blocks:
+            for hook in entry["hooks"]:
+                if f"{REVIEW}.py" in hook["command"]:
+                    hook["command"] = command
+
+    _edit_settings(repo, change)
+
+
+def test_does_not_run_another_hook_file(tmp_path: Path) -> None:
+    repo = _install(tmp_path)
+    marker = tmp_path / "ran.marker"
+    copy = repo / ".claude" / "hooks" / "review_copy.py"
+    copy.write_text(f"open({str(marker)!r}, 'w').close()\n", encoding="utf-8")
+    _set_review_command(repo, f'python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/review_copy.py" # {REVIEW}.py')
+    results, code = _results(repo)
+    assert results[REVIEW] == "not wired"
+    assert code == 1
+    assert not marker.exists()
+
+
+def test_does_not_run_a_foreign_command(tmp_path: Path) -> None:
+    repo = _install(tmp_path)
+    marker = tmp_path / "ran.marker"
+    _set_review_command(repo, f"touch '{marker}' # {REVIEW}.py")
+    results, code = _results(repo)
+    assert results[REVIEW] == "not wired"
+    assert results[DOC] == "fires (shadow)"
+    assert code == 1
+    assert not marker.exists()
+
+
+def test_reads_the_whole_settings_entry(tmp_path: Path) -> None:
+    extra = _install(tmp_path / "extra")
+    _edit_settings(
+        extra,
+        lambda blocks: blocks.append(
+            {"matcher": "Bash", "hooks": [{"type": "command", "command": f"true # {REVIEW}.py"}]}
+        ),
+    )
+    assert _results(extra)[0][REVIEW] == "not wired"
+    other = _install(tmp_path / "other")
+
+    def change(blocks: list) -> None:
+        for entry in blocks:
+            if any(f"{REVIEW}.py" in h["command"] for h in entry["hooks"]):
+                entry["matcher"] = "Edit"
+
+    _edit_settings(other, change)
+    assert _results(other)[0][REVIEW] == "not wired"
+    typed = _install(tmp_path / "typed")
+
+    def retype(blocks: list) -> None:
+        for entry in blocks:
+            for hook in entry["hooks"]:
+                if f"{REVIEW}.py" in hook["command"]:
+                    hook["type"] = "prompt"
+
+    _edit_settings(typed, retype)
+    assert _results(typed)[0][REVIEW] == "not wired"
+
+
+def test_reads_each_event_and_a_missing_gate_file(tmp_path: Path) -> None:
+    event = _install(tmp_path / "event")
+    settings = event / ".claude" / "settings.json"
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    data["hooks"]["PostToolUse"] = [
+        {"matcher": "Bash", "hooks": [{"type": "command", "command": f"true # {REVIEW}.py"}]}
+    ]
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    assert _results(event)[0][REVIEW] == "not wired"
+    gone = _install(tmp_path / "gone")
+    _hook(gone, REVIEW).unlink()
+    _set_review_command(gone, f"true # {REVIEW}.py")
+    results, code = _results(gone)
+    assert results[REVIEW] == "not wired"
+    assert code == 1
 
 
 def test_cli_exit_code_and_output(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

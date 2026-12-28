@@ -77,11 +77,13 @@ def _write_log(tmp, rel, content, age_days=0):
     return path
 
 
-def _run_hook(project_dir, payload=None):
+def _run_hook(project_dir, payload=None, extra_env=None):
     """Invoke the hook; return (exit_code, additionalContext, raw_stdout)."""
     if payload is None:
         payload = json.dumps({"hook_event_name": "SessionStart", "cwd": project_dir})
-    env = {**os.environ, "CLAUDE_PROJECT_DIR": project_dir}
+    env = {k: v for k, v in os.environ.items() if k != "COPILOT_PROJECT_DIR"}
+    env["CLAUDE_PROJECT_DIR"] = project_dir
+    env.update(extra_env or {})
     proc = subprocess.run(
         [sys.executable, str(HOOK)], input=payload, text=True,
         capture_output=True, env=env,
@@ -243,6 +245,22 @@ def check_non_object_json_is_survivable(tmp):
     return None
 
 
+def check_copilot_context_shape(tmp):
+    """OH-003: with COPILOT_PROJECT_DIR the text is a top-level additionalContext; without it, as before."""
+    _repo(tmp)
+    _, ctx, out = _run_hook(tmp)
+    if not ctx or set(json.loads(out)) != {"hookSpecificOutput"}:
+        return f"default shape changed: {out!r}"
+    _, _, out = _run_hook(tmp, extra_env={"COPILOT_PROJECT_DIR": tmp})
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return f"copilot out={out!r}"
+    if set(data) != {"additionalContext"} or data["additionalContext"] != ctx:
+        return f"copilot out={out!r}"
+    return None
+
+
 CASES = [
     ("branch + recent commits reported", check_branch_and_commits),
     ("clean tree omits the status block", check_clean_tree_omits_status),
@@ -259,6 +277,7 @@ CASES = [
     ("outside a git repo the hook survives", check_non_repo_is_survivable),
     ("malformed stdin survives", check_malformed_stdin_is_survivable),
     ("non-object JSON stdin survives", check_non_object_json_is_survivable),
+    ("check_copilot_context_shape", check_copilot_context_shape),
 ]
 
 

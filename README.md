@@ -37,13 +37,22 @@ kerbtap doctor
 
 The plugin adds the agents, the review contract and the machine-wide hooks to every Claude Code session. `kerbtap init` adds the project gates, the skills, `openspec/` and a git `pre-commit` hook to one repository. Reviews need `codex` installed. Details: [INSTALL.md](INSTALL.md).
 
+## Other agents
+
+- **Codex:** `kerbtap init --codex` adds the project gates, the skills and the agents. Claude Code then reviews what Codex builds.
+- **Cursor and GitHub Copilot CLI:** both read `.claude/settings.json`, so the project gates that `kerbtap init` installs run there too.
+
+Steps and limits: [INSTALL.md](INSTALL.md#10-other-agents).
+
 ## Limits
 
-- The hooks see only what Claude Code does. Outside it, the git `pre-commit` hook runs the commit gates, and `git commit --no-verify` skips that hook. Claude Code turns it off for its own commits while `/ship` or `/steward` watches a pull request.
+- The hooks see only the tool calls of an agent that runs them: Claude Code, Codex, Cursor or Copilot CLI. Outside them, the git `pre-commit` hook runs the commit gates, and `git commit --no-verify` skips that hook. Claude Code turns it off for its own commits while `/ship` or `/steward` watches a pull request.
 - `kerbtap init` stops Claude's edit tools from changing the installed hooks, `.claude/settings.json` and `gate-mode.json`. A shell command, such as a script, can still change these files.
 - In a Claude Code cloud session the plugin does not load, so the machine-wide guards do not run. The project gates run in a session that starts with one repository, and not in a project thread.
 - The skills are procedure, not enforcement: a hook holds the commit, not every stage before it.
 - The gate log is a local file. It is not tamper-evident.
+- Copilot CLI ignores `permissions.deny`, so its edit tools can change the installed hooks. The Cursor behaviour is tested with the tool calls that Cursor documents, not in a live Cursor session.
+- Codex runs the hooks only in a project that you trust, and only after you review them in `/hooks`. It can edit the files in `.claude/hooks/`.
 
 ## Documentation
 

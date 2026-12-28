@@ -62,11 +62,12 @@ That file is in the main worktree; an older install has it in `.governor/`. Chan
 
 ## 4. Check that it works
 
-Run `kerbtap doctor`. Each project gate reports `fires`, `silent`, `stuck`, `crashed`, `not wired` or `not installed`. Doctor does not show whether Claude Code runs the hooks in a live session.
+Run `kerbtap doctor`. Each project gate reports `fires`, `silent`, `stuck`, `crashed`, `not wired` or `not installed`. Doctor does not show whether Claude Code runs the hooks in a live session. Doctor runs the gate files of the repository, so use it only in a repository that you trust. A gate with a command that kerbtap did not write is `not wired`.
 
 ## 5. Limits, and `/ship` and `/steward`
 
 - `/ship` and `/steward`: the kerbtap hooks do not examine a git command that Claude Code runs outside a tool call. The other limits are in the [README Limits section](README.md#limits).
+- Codex, Cursor and Copilot CLI run the same project gates. Their steps and limits are in [INSTALL.md](INSTALL.md#10-other-agents).
 
 ## 6. Extras
 

@@ -792,6 +792,65 @@ def read_payload(stream=None) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def shell_call(data: dict) -> tuple[str, str] | None:
+    """``(command, folder)`` of a Bash or Shell call, or None for any other payload.
+
+    The folder is the first that is not empty: ``tool_input.working_directory``, ``tool_input.cwd``,
+    the payload ``cwd``, ``CLAUDE_PROJECT_DIR``, then ``"."``. A value that is not a string is skipped.
+    """
+    if data.get("tool_name") not in ("Bash", "Shell"):
+        return None
+    tool_input = data.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return None
+    command = tool_input.get("command")
+    if not isinstance(command, str) or not command:
+        return None
+    for folder in (
+        tool_input.get("working_directory"),
+        tool_input.get("cwd"),
+        data.get("cwd"),
+        os.environ.get("CLAUDE_PROJECT_DIR"),
+    ):
+        if isinstance(folder, str) and folder:
+            return command, folder
+    return command, "."
+
+
+def patch_files(tool_input: object) -> list[tuple[str, str]]:
+    """``(path, added lines)`` for each file an ``apply_patch`` text adds or updates.
+
+    Codex sends the text as ``tool_input.command``, Copilot CLI as ``tool_input`` itself. Any other
+    value gives ``[]``. A file the patch deletes is not in the result. A file the patch moves has its
+    new path. An updated file with no added line stays in the result, with empty text. A path is as
+    the patch gives it: relative to the payload ``cwd``. The added lines are joined with ``\\n``,
+    each without its leading ``+``.
+    """
+    text = tool_input.get("command") if isinstance(tool_input, dict) else tool_input
+    if not isinstance(text, str):
+        return []
+    files: list[list] = []  # [path, added lines]; a deleted file is not kept
+    started = False
+    current: list | None = None
+    for line in text.splitlines():
+        if not started:
+            started = line.strip() == "*** Begin Patch"
+            continue
+        if line.startswith("+"):
+            if current is not None:
+                current[1].append(line[1:])
+        elif line.startswith("*** End Patch"):
+            break
+        elif line.startswith(("*** Add File: ", "*** Update File: ")):
+            current = [line.split(": ", 1)[1].strip(), []]
+            files.append(current)
+        elif line.startswith("*** Delete File: "):
+            current = None
+        elif line.startswith("*** Move to: ") and current is not None:
+            current[0] = line.split(": ", 1)[1].strip()
+    return [(path, "\n".join(added)) for path, added in files if path]
+
+
 def deny(reason: str, directory: str | None = None, gate: str | None = None) -> None:
     """Emit a PreToolUse deny decision, or a warning when ``gate`` is shadowed.
 

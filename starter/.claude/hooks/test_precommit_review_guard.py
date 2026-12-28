@@ -560,10 +560,46 @@ def check_enforce_mode_still_denies():
     return None
 
 
+def _run_shell(project_dir, tool_input, cwd=""):
+    """Run the hook with a Cursor `Shell` payload; CLAUDE_PROJECT_DIR is set, COPILOT_PROJECT_DIR is not."""
+    payload = json.dumps({"tool_name": "Shell", "tool_input": tool_input, "cwd": cwd})
+    env = {k: v for k, v in os.environ.items() if k != "COPILOT_PROJECT_DIR"}
+    env["CLAUDE_PROJECT_DIR"] = project_dir
+    proc = subprocess.run([sys.executable, str(HOOK)], input=payload, text=True, capture_output=True, env=env)
+    return '"permissionDecision": "deny"' in proc.stdout, proc.stdout
+
+
+def check_cursor_shell_call_is_judged():
+    """OH-001: a `Shell` call with an empty cwd gets the decision a `Bash` call gets."""
+    with tempfile.TemporaryDirectory() as tmp:
+        _guarded_repo(tmp)
+        denied, out = _run_shell(tmp, {"command": "git commit -m x"})
+    if denied:
+        return None
+    return f"FAIL: check_cursor_shell_call_is_judged\n  stdout={out!r}"
+
+
+def check_cursor_command_folder_is_judged():
+    """OH-001: the folder in tool_input, as working_directory or as cwd, decides; CLAUDE_PROJECT_DIR does not."""
+    problems = []
+    for key in ("working_directory", "cwd"):
+        with tempfile.TemporaryDirectory() as dirty, tempfile.TemporaryDirectory() as clean:
+            _guarded_repo(dirty)
+            _git(["init"], clean)
+            denied, out = _run_shell(clean, {"command": "git commit -m x", key: dirty})
+            if not denied:
+                problems.append(f"{key}: stdout={out!r}")
+            denied, out = _run_shell(dirty, {"command": "git commit -m x", key: clean})
+            if denied:
+                problems.append(f"{key} on a clean folder: stdout={out!r}")
+    return None if not problems else "FAIL: check_cursor_command_folder_is_judged\n  " + "; ".join(problems)
+
+
 GEL_TESTS = (
     check_deny_and_bypass_logged, check_rtk_bypass_logged, check_bypass_without_reason_is_refused,
     check_expired_bypass_is_refused, check_unwritable_record_refuses_bypass,
     check_shadow_mode_allows_and_logs, check_enforce_mode_still_denies,
+    check_cursor_shell_call_is_judged, check_cursor_command_folder_is_judged,
 )
 
 SCOPE_TESTS = (

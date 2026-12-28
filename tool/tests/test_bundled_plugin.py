@@ -62,7 +62,7 @@ def init_stub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[Namespace
 
 def _init_args(tmp_path: Path) -> Namespace:
     return Namespace(source=tmp_path, repo_path=tmp_path, prefix=None, force=False, no_tests=True,
-                     with_code_review_graph=False, review_code=False)
+                     with_code_review_graph=False, review_code=False, codex=False)
 
 
 def test_init_installs_the_machine_tier_when_claude_is_there(

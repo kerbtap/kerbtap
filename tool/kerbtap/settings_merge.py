@@ -78,6 +78,8 @@ def _validate(data: object, where: str) -> None:
                 raise SettingsMergeError(f"{where}: every `hooks.{event}` entry needs a `hooks` list")
             if not all(isinstance(hook, dict) for hook in entry["hooks"]):
                 raise SettingsMergeError(f"{where}: every hook in `hooks.{event}` must be an object")
+            if not all(isinstance(hook.get("command", ""), str) for hook in entry["hooks"]):
+                raise SettingsMergeError(f"{where}: the `command` of every hook in `hooks.{event}` must be text")
 
 
 def merge_hooks(existing: dict, rendered: dict, owned_commands: set[str], owned_files: set[str]) -> dict:

@@ -98,6 +98,23 @@ def check_deny_logged_to_old_folder():
     return problem.replace("check_deny_logged", "check_deny_logged_to_old_folder", 1) if problem else None
 
 
+def check_cursor_shell_call_denies():
+    """OH-001: a Cursor `Shell` call with an empty cwd is denied, and the deny is logged in CLAUDE_PROJECT_DIR."""
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(["git", "init"], cwd=tmp, check=True, capture_output=True)
+        payload = json.dumps({"tool_name": "Shell", "tool_input": {"command": f"python3 -c '{LONG}'"}, "cwd": ""})
+        env = {k: v for k, v in os.environ.items() if k != "COPILOT_PROJECT_DIR"}
+        env["CLAUDE_PROJECT_DIR"] = tmp
+        proc = subprocess.run(
+            [sys.executable, str(HOOK)], input=payload, text=True, capture_output=True, env=env,
+        )
+        log = Path(tmp) / ".kerbtap" / "gate-log" / "events.jsonl"
+        logged = log.exists() and "inline_script_guard" in log.read_text(encoding="utf-8")
+    if '"permissionDecision": "deny"' in proc.stdout and logged:
+        return None
+    return f"FAIL: check_cursor_shell_call_denies\n  stdout={proc.stdout!r} logged={logged}"
+
+
 def main():
     failures = []
     for command, expect in CASES:
@@ -120,7 +137,12 @@ def main():
         failures.append(problem)
     else:
         print("pass: check_deny_logged_to_old_folder")
-    total = len(CASES) + 2 + 1
+    problem = check_cursor_shell_call_denies()
+    if problem:
+        failures.append(problem)
+    else:
+        print("pass: check_cursor_shell_call_denies")
+    total = 1 + len(CASES) + 2 + 1
     if failures:
         print("\n".join(failures), file=sys.stderr)
         print(f"\n{len(failures)}/{total} case(s) failed", file=sys.stderr)

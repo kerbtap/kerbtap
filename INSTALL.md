@@ -86,7 +86,47 @@ To install a wheel built from the checkout, run `python -m pip wheel --no-deps -
 - **`cannot derive an env-var prefix from directory name …`**: pass `--prefix NAME`.
 - **`hook tests … FAILED`** (exit code 1): run each failing `test_*.py` directly to see the case that failed.
 
-## 10. See also
+## 10. Other agents
+
+The gates are the same files in `.claude/hooks/`. After an upgrade, run `kerbtap init` for them too.
+
+**Codex**
+
+```bash
+codex plugin marketplace add kerbtap/kerbtap
+codex plugin add kerbtap@kerbtap
+kerbtap init --codex
+```
+
+Start Codex in the repository, trust the project, open `/hooks` and review each kerbtap hook. Until you do, Codex skips the hooks, and only the git `pre-commit` hook runs the commit gates. Codex asks for a new review when a hook changes.
+
+- The plugin adds the machine-wide gates and the working rules.
+- `kerbtap init --codex` does all that `kerbtap init` does. It also writes `.codex/hooks.json`, the skills in `.agents/skills/`, the agents in `.codex/agents/`, and an `AGENTS.md` that points to `CLAUDE.md`. It keeps your own hooks and your own `AGENTS.md`. With your own `AGENTS.md`, add a line that tells Codex to read `CLAUDE.md`.
+- To upgrade, run `kerbtap init --codex` again. Plain `kerbtap init` does not change the Codex files.
+- The `reviewer` agent runs `claude`, so a review needs Claude Code. In Codex, a skill is `$ticket`, not `/ticket`.
+- `kerbtap doctor` checks the Codex commit gates too. It cannot see if you trusted the project or reviewed the hooks.
+- Codex can edit the files in `.claude/hooks/`. The rules that stop Claude's edit tools do not apply to it.
+
+**GitHub Copilot CLI**
+
+```bash
+copilot plugin marketplace add kerbtap/kerbtap
+copilot plugin install kerbtap@kerbtap
+kerbtap init .
+```
+
+- The plugin adds the machine-wide gates and the working rules. `kerbtap init` adds the project gates.
+- Copilot CLI runs the hooks of a repository only in a folder that you trust.
+
+**Cursor**
+
+Run `kerbtap init .`. Cursor runs the hooks in `.claude/settings.json` when **Include Third-Party Plugins, Skills, and Other Configs** is on, in Settings, Agents, Third-Party Imports. It is on by default.
+
+- Cursor sends the whole file for each edit, so `fact_claim_guard` checks each figure in the document, not only the new ones.
+- Cursor allows the action when a hook crashes or times out.
+- The machine-wide gates are not tested in Cursor.
+
+## 11. See also
 
 - [`README.md`](README.md): what kerbtap is, how to install it, and its limits.
 - [`USER-MANUAL.md`](USER-MANUAL.md): how to use it: the lifecycle, every gate and the Evidence Pack.

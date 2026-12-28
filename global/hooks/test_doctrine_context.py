@@ -20,11 +20,13 @@ HOOK = Path(__file__).resolve().parent / "doctrine_context.py"
 DOCTRINE = "# Test doctrine heading\n\nFirst rule.\n\n---\n\nLast rule.\n"
 
 
-def run(stdin: str, plugin_root: Path | None, config_dir: Path):
-    env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_PLUGIN_ROOT", "CLAUDE_CONFIG_DIR")}
+def run(stdin: str, plugin_root: Path | None, config_dir: Path, copilot: bool = False):
+    env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_PLUGIN_ROOT", "CLAUDE_CONFIG_DIR", "COPILOT_PROJECT_DIR")}
     env["CLAUDE_CONFIG_DIR"] = str(config_dir)
     if plugin_root is not None:
         env["CLAUDE_PLUGIN_ROOT"] = str(plugin_root)
+    if copilot:
+        env["COPILOT_PROJECT_DIR"] = str(config_dir)
     return subprocess.run([sys.executable, str(HOOK)], input=stdin, text=True, capture_output=True, env=env)
 
 
@@ -81,6 +83,22 @@ def test_malformed_payload_exits_zero(tmp: Path) -> str | None:
     return None if p.returncode == 0 and context(p) == DOCTRINE else f"rc={p.returncode} out={p.stdout!r}"
 
 
+def check_copilot_context_shape(tmp: Path) -> str | None:
+    """OH-003: with COPILOT_PROJECT_DIR the text is a top-level additionalContext; without it, as before."""
+    plugin, config = setup(tmp, None)
+    p = run("{}", plugin, config, copilot=True)
+    try:
+        out = json.loads(p.stdout)
+    except ValueError:
+        return f"rc={p.returncode} out={p.stdout!r}"
+    if out != {"additionalContext": DOCTRINE}:
+        return f"copilot out={p.stdout!r}"
+    q = run("{}", plugin, config)
+    if json.loads(q.stdout) != {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": DOCTRINE}}:
+        return f"claude out={q.stdout!r}"
+    return None
+
+
 TESTS = [
     test_injects_when_no_user_claude_md,
     test_injects_when_user_claude_md_is_other_text,
@@ -88,6 +106,7 @@ TESTS = [
     test_silent_without_plugin_root,
     test_silent_when_doctrine_missing,
     test_malformed_payload_exits_zero,
+    check_copilot_context_shape,
 ]
 
 

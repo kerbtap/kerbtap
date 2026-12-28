@@ -999,7 +999,7 @@ _ALL_GATES = frozenset({
     "precommit_doc_consistency_guard.py", "precommit_review_guard.py",
 })
 _ALL_FILES = _ALL_GATES | {
-    "test_commit_scope.py", "test_fact_claim_guard.py",
+    "test_commit_scope.py", "test_fact_claim_guard.py", "test_mangled_text_guard.py",
     "test_precommit_doc_consistency_guard.py", "test_precommit_review_guard.py",
 }
 # Recorded from `render_hooks` on origin/main before the surface rename: (gates, dropped, files) for each case.
@@ -1010,7 +1010,7 @@ _TODAY = {
         ["fact_claim_guard.py", "precommit_review_guard.py", "test_fact_claim_guard.py", "test_precommit_review_guard.py"],
         frozenset({
             "commit_scope.py", "mangled_text_guard.py", "precommit_doc_consistency_guard.py",
-            "test_commit_scope.py", "test_precommit_doc_consistency_guard.py",
+            "test_commit_scope.py", "test_mangled_text_guard.py", "test_precommit_doc_consistency_guard.py",
         }),
     ),
     "code+review": (

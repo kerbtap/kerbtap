@@ -19,6 +19,7 @@
   "hooks/main_branch_push_guard.py",
   "hooks/secret_exposure_guard.py",
   "hooks/session_start_context.py",
+  "hooks/test_ci_config_reminder.py",
   "hooks/test_destructive_git_guard.py",
   "hooks/test_doctrine_context.py",
   "hooks/test_inline_script_guard.py",

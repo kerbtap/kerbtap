@@ -271,6 +271,20 @@ def check_write_content_is_scanned(tmp):
     return None
 
 
+def check_copilot_edit_denies(tmp):
+    """OH-002: a Copilot `create` (path, file_text) and `edit` (path, new_str) payload is scanned."""
+    shapes = {
+        "create": {"tool_name": "Write", "tool_input": {"path": DOC, "file_text": CLAIM}},
+        "edit": {"tool_name": "Edit", "tool_input": {"path": DOC, "new_str": CLAIM}},
+    }
+    problems = []
+    for name, shape in shapes.items():
+        denied, out = _run_hook(tmp, payload=json.dumps({**shape, "cwd": tmp}))
+        if not denied:
+            problems.append(f"{name}: stdout={out!r}")
+    return "; ".join(problems) or None
+
+
 BYPASS = {"PROJECT_CLAIM_VERIFIED": "1", "PROJECT_CLAIM_VERIFIED_REASON": "x"}
 GATE_LOG = Path(".kerbtap") / "gate-log" / "events.jsonl"
 
@@ -360,6 +374,170 @@ def check_malformed_stdin_is_silent(tmp):
     return None
 
 
+# --- an apply_patch text (CDX-004) ---------------------------------------------
+
+
+def _patch(*blocks):
+    return "*** Begin Patch\n" + "\n".join(blocks) + "\n*** End Patch\n"
+
+
+def _forms(patch):
+    """Codex: the text in tool_input.command. Copilot CLI: the text is tool_input itself."""
+    return {
+        "codex": {"tool_name": "apply_patch", "tool_input": {"command": patch}},
+        "copilot": {"tool_name": "Edit", "tool_input": patch},
+    }
+
+
+def check_patch_denies(tmp):
+    claim = "+" + CLAIM.rstrip("\n")
+    other = "+" + RATIO_CLAIM.rstrip("\n")
+    second = _patch(
+        "*** Add File: notes.txt", "+nothing here",
+        "*** Update File: docs/market.md", "@@", " context", claim,
+    )
+    moved = _patch("*** Update File: scratch/a.md", "*** Move to: docs/moved.md", "@@", claim)
+    both = _patch("*** Add File: docs/a.md", claim, "*** Update File: docs/b.md", "@@", other)
+    problems = []
+    for label, patch, named in (
+        ("second file", second, ["docs/market.md"]),
+        ("moved file", moved, ["docs/moved.md"]),
+        ("two documents", both, ["docs/a.md", "docs/b.md"]),
+    ):
+        for form, payload in _forms(patch).items():
+            denied, out = _run_hook(tmp, payload=json.dumps({**payload, "cwd": tmp}))
+            if not denied:
+                problems.append(f"{label}/{form}: passed (stdout={out!r})")
+            elif out.count('"permissionDecision": "deny"') != 1 or not all(n in out for n in named):
+                problems.append(f"{label}/{form}: must be one deny naming {named}: {out!r}")
+    # A patch path starts at the payload cwd: a session in docs/ that writes claims.md writes docs/claims.md.
+    docs = os.path.join(tmp, "docs")
+    in_docs = {
+        "add": _patch("*** Add File: claims.md", claim),
+        "update": _patch("*** Update File: claims.md", "@@", " context", claim),
+        "move": _patch("*** Update File: scratch.md", "*** Move to: claims.md", "@@", claim),
+    }
+    for label, patch in in_docs.items():
+        for form, payload in _forms(patch).items():
+            denied, out = _run_hook(tmp, payload=json.dumps({**payload, "cwd": docs}))
+            if not denied or "claims.md" not in out:
+                problems.append(f"cwd docs/{label}/{form}: stdout={out!r}")
+    return "; ".join(problems) or None
+
+
+def check_patch_judges_added_lines_only(tmp):
+    claim = CLAIM.rstrip("\n")
+    removed = _patch("*** Update File: docs/market.md", "@@", "-" + claim, "+Gross margin holds at 82%.")
+    context = _patch("*** Update File: docs/market.md", "@@", " " + claim, "+A plain line.")
+    out_of_scope = _patch("*** Add File: README.md", "+" + claim)
+    deleted = _patch("*** Delete File: docs/market.md")
+    problems = []
+    for label, patch in (
+        ("removed line", removed), ("context line", context),
+        ("file out of scope", out_of_scope), ("deleted file", deleted),
+    ):
+        for form, payload in _forms(patch).items():
+            denied, out = _run_hook(tmp, payload=json.dumps({**payload, "cwd": tmp}))
+            if denied or out.strip():
+                problems.append(f"{label}/{form}: stdout={out!r}")
+    return "; ".join(problems) or None
+
+
+def check_patch_wrong_types_are_silent(tmp):
+    patch = _patch("*** Add File: docs/a.md", "+" + CLAIM.rstrip("\n"))
+    shapes = [
+        {"tool_name": "apply_patch", "tool_input": {"command": 5}},
+        {"tool_name": "apply_patch", "tool_input": {"command": ["x"]}},
+        {"tool_name": "apply_patch", "tool_input": {"command": "not a patch"}},
+        {"tool_name": "apply_patch", "tool_input": 7},
+    ]
+    problems = []
+    for shape in shapes:
+        payload = json.dumps({"cwd": tmp, **shape})
+        denied, out = _run_hook(tmp, payload=payload)
+        if denied or out.strip():
+            problems.append(f"{shape!r}: stdout={out!r}")
+    # A cwd that is not a string must not crash the gate, with no project variable set.
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+    proc = subprocess.run(
+        [sys.executable, str(HOOK)], text=True, capture_output=True, env=env, cwd=tmp,
+        input=json.dumps({"tool_name": "apply_patch", "tool_input": patch, "cwd": 5}),
+    )
+    if proc.returncode != 0 or proc.stderr:
+        problems.append(f"cwd 5: rc={proc.returncode} stderr={proc.stderr!r}")
+    return "; ".join(problems) or None
+
+
+def _nested_project(tmp):
+    proj = Path(tmp) / "docs" / "proj"
+    proj.mkdir(parents=True)
+    return str(proj)
+
+
+def check_parent_docs_folder_is_not_scope(tmp):
+    """FACT-004: a project inside a docs folder polices its own docs/ only."""
+    proj = _nested_project(tmp)
+    claim = "+" + CLAIM.rstrip("\n")
+    problems = []
+    for rel, want in (("README.md", False), ("docs/market.md", True)):
+        denied, out = _run_hook(proj, file_path=os.path.join(proj, rel))
+        if denied != want:
+            problems.append(f"{rel} absolute: denied={denied}")
+        patch = _patch("*** Add File: " + rel, claim)
+        for form, payload in _forms(patch).items():
+            denied, out = _run_hook(proj, payload=json.dumps({**payload, "cwd": proj}))
+            if denied != want:
+                problems.append(f"{rel} patch/{form}: denied={denied}")
+    return "; ".join(problems) or None
+
+
+def check_linked_root_is_resolved(tmp):
+    proj = _nested_project(tmp)
+    link = os.path.join(tmp, "link")
+    os.symlink(proj, link)
+    problems = []
+    for rel, want in (("README.md", False), ("docs/market.md", True)):
+        denied, out = _run_hook(link, file_path=os.path.join(os.path.realpath(proj), rel))
+        if denied != want:
+            problems.append(f"{rel}: denied={denied}")
+    return "; ".join(problems) or None
+
+
+def check_linked_document_stays_in_scope(tmp):
+    proj = _nested_project(tmp)
+    _write(proj, "content/market.md", "x\n")
+    os.makedirs(os.path.join(proj, "docs"))
+    os.symlink(os.path.join(proj, "content", "market.md"),os.path.join(proj, "docs", "market.md"))
+    denied, out = _run_hook(proj, file_path=os.path.join(proj, "docs", "market.md"))
+    if not denied:
+        return f"a linked document under docs/ passed (stdout={out!r})"
+    return None
+
+
+def check_null_character_does_not_crash(tmp):
+    proj = _nested_project(tmp)
+    payload = json.dumps({
+        "tool_name": "Edit",
+        "tool_input": {"file_path": os.path.join(tmp, "other", "a\0b.md"), "new_string": CLAIM},
+        "cwd": proj,
+    })
+    proc = subprocess.run(
+        [sys.executable, str(HOOK)], input=payload, text=True, capture_output=True,
+        env={**os.environ, "CLAUDE_PROJECT_DIR": proj},
+    )
+    if proc.returncode != 0 or proc.stderr:
+        return f"rc={proc.returncode} stderr={proc.stderr!r}"
+    return None
+
+
+def check_file_outside_the_project_stays_in_scope(tmp):
+    proj = _nested_project(tmp)
+    denied, out = _run_hook(proj, file_path=os.path.join(tmp, "other", "docs", "market.md"))
+    if not denied:
+        return f"a docs file outside the project root passed (stdout={out!r})"
+    return None
+
+
 CHECKS = [
     ("unbacked empirical claim is denied", check_unbacked_claim_denies),
     ("verified ledger row lets the claim land", check_verified_row_passes),
@@ -382,6 +560,7 @@ CHECKS = [
     ("non-markdown file is out of scope", check_non_markdown_out_of_scope),
     ("file outside the docs tree is out of scope", check_out_of_docs_tree_out_of_scope),
     ("Write.content is scanned", check_write_content_is_scanned),
+    ("check_copilot_edit_denies", check_copilot_edit_denies),
     ("env bypass clears the guard", check_env_bypass_passes),
     ("check_deny_and_bypass_logged", check_deny_and_bypass_logged),
     ("check_bypass_without_reason_is_refused", check_bypass_without_reason_is_refused),
@@ -389,6 +568,14 @@ CHECKS = [
     ("check_unwritable_record_refuses_bypass", check_unwritable_record_refuses_bypass),
     ("malformed tool_input is silent", check_malformed_tool_input_is_silent),
     ("malformed stdin is silent", check_malformed_stdin_is_silent),
+    ("an apply_patch text is judged file by file", check_patch_denies),
+    ("a patch is judged on its added lines only", check_patch_judges_added_lines_only),
+    ("a patch with a value of the wrong type is silent", check_patch_wrong_types_are_silent),
+    ("check_parent_docs_folder_is_not_scope", check_parent_docs_folder_is_not_scope),
+    ("check_linked_root_is_resolved", check_linked_root_is_resolved),
+    ("check_linked_document_stays_in_scope", check_linked_document_stays_in_scope),
+    ("check_null_character_does_not_crash", check_null_character_does_not_crash),
+    ("check_file_outside_the_project_stays_in_scope", check_file_outside_the_project_stays_in_scope),
 ]
 
 

@@ -15,6 +15,7 @@ import tempfile
 from pathlib import Path
 
 from kerbtap.collect.gate_surface import ACTIVE, parse_surface
+from kerbtap.init import codex_hook_command, hook_command
 from kerbtap.git_hook import GitHookError, status as git_hook_status
 from kerbtap.settings_merge import SettingsMergeError, load_settings
 from kerbtap.state import state_rel
@@ -33,8 +34,8 @@ class _ProbeError(Exception):
     """A probe cannot be built or read; the gate is reported ``crashed``."""
 
 
-def _env(**extra: str) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV_DROP}
+def _env(drop: tuple[str, ...] = (), **extra: str) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV_DROP and k not in drop}
     env["PYTHONDONTWRITEBYTECODE"] = "1"  # a hook import must not write __pycache__ into the repo
     env.update(extra)
     return env
@@ -63,14 +64,24 @@ def _stage(root: Path, rel: str) -> None:
     _git(root, "add", "--", rel)
 
 
-def _wired_command(repo: Path, gate: str) -> str | None:
-    settings = load_settings(repo / ".claude" / "settings.json")
-    for entry in settings.get("hooks", {}).get("PreToolUse", []):
-        for hook in entry.get("hooks", []):
-            command = hook.get("command")
-            if isinstance(command, str) and f"{gate}.py" in command:
-                return command
-    return None
+NAMED_NONE, NAMED_EXACT, NAMED_DIFFERENT = "none", "exact", "different"
+
+
+def _gate_entry(settings: dict, gate: str, command: str) -> str:
+    """How a settings object wires ``gate``: no entry names it, each entry that names it is the one
+    that ``init`` writes (matcher ``Bash``, type ``command``, exact command), or an entry is different.
+    """
+    named = [
+        (entry.get("matcher") if event == "PreToolUse" else None, hook)
+        for event, entries in settings.get("hooks", {}).items()
+        for entry in entries
+        for hook in entry.get("hooks", [])
+        if isinstance(hook.get("command"), str) and f"{gate}.py" in hook["command"]
+    ]
+    if not named:
+        return NAMED_NONE
+    exact = all(m == "Bash" and h.get("type") == "command" and h["command"] == command for m, h in named)
+    return NAMED_EXACT if exact else NAMED_DIFFERENT
 
 
 def _hook_set(repo: Path, gate: str, name: str) -> list[str]:
@@ -117,9 +128,11 @@ def _payloads(repo: Path, gate: str, probe: Path) -> tuple[dict, dict]:
     )
 
 
-def _verdict(command: str, repo: Path, payload: dict, probe: Path) -> str:
+def _verdict(command: str, repo: Path, payload: dict, probe: Path, codex: bool = False) -> str:
     """Run the wired command once: ``"deny"``, ``"shadow"`` (a shadow warning) or ``""``.
 
+    A Codex command finds its project from its working directory and sets ``CLAUDE_PROJECT_DIR`` itself, so
+    it runs in the project root with no such variable; the probe repository is the payload ``cwd``.
     Raises ``_ProbeError`` on a crash.
     """
     try:
@@ -129,8 +142,8 @@ def _verdict(command: str, repo: Path, payload: dict, probe: Path) -> str:
             capture_output=True,
             text=True,
             timeout=TIMEOUT_SECONDS,
-            cwd=probe,
-            env=_env(CLAUDE_PROJECT_DIR=str(repo)),
+            cwd=repo if codex else probe,
+            env=_env(drop=("CLAUDE_PROJECT_DIR",)) if codex else _env(CLAUDE_PROJECT_DIR=str(repo)),
             check=False,
         )
     except (subprocess.SubprocessError, OSError) as exc:
@@ -154,7 +167,7 @@ def _verdict(command: str, repo: Path, payload: dict, probe: Path) -> str:
     return "shadow" if isinstance(message, str) and message.startswith(SHADOW_WARNINGS) else ""
 
 
-def _probe_gate(repo: Path, gate: str, command: str) -> tuple[str, bool]:
+def _probe_gate(repo: Path, gate: str, command: str, codex: bool = False) -> tuple[str, bool]:
     """``(result, shadow)``: ``shadow`` is true when the violating probe gave a shadow warning."""
     try:
         violating, harmless = _payloads(repo, gate, Path("."))
@@ -165,8 +178,8 @@ def _probe_gate(repo: Path, gate: str, command: str) -> tuple[str, bool]:
             if path is not None:
                 _stage(probe, path)
             violating["cwd"] = harmless["cwd"] = str(probe)
-            violation = _verdict(command, repo, violating, probe)
-            harmless_verdict = _verdict(command, repo, harmless, probe)
+            violation = _verdict(command, repo, violating, probe, codex)
+            harmless_verdict = _verdict(command, repo, harmless, probe, codex)
     except _ProbeError as exc:
         logger.error("doctor probe of %s crashed: %s", gate, exc)
         return CRASHED, False
@@ -213,6 +226,37 @@ def _probe_adapter(repo: Path) -> str:
     return {1: FIRES, 0: SILENT}.get(proc.returncode, CRASHED)
 
 
+def _codex_lines(repo: Path) -> tuple[list[str], bool]:
+    """``(report lines, broken)`` for each commit gate that ``.codex/hooks.json`` names; none when it names none.
+
+    A file that is not readable gives one line and ``broken``: Codex runs no hook from it.
+
+    Only the entry that ``init --codex`` writes is run: the matcher ``Bash``, the type ``command`` and the exact command.
+    A gate that any other entry names is ``not wired``.
+    """
+    try:
+        settings = load_settings(repo / ".codex" / "hooks.json")
+    except SettingsMergeError as exc:
+        logger.error("doctor cannot read .codex/hooks.json: %s", exc)
+        return ["codex: .codex/hooks.json is not readable"], True
+    lines: list[str] = []
+    broken = False
+    for gate in GATES:
+        command = codex_hook_command(f"{gate}.py")
+        state = _gate_entry(settings, gate, command)
+        if state == NAMED_NONE:
+            continue
+        if state == NAMED_EXACT:
+            result, probed_shadow = _probe_gate(repo, gate, command, codex=True)
+        else:
+            result, probed_shadow = NOT_WIRED, False
+        logger.info("doctor: codex %s -> %s", gate, result)
+        shadow = " (shadow)" if probed_shadow or _is_shadow(repo, gate) else ""
+        lines.append(f"codex {gate}: {result}{shadow}")
+        broken |= result != FIRES
+    return lines, broken
+
+
 def run_doctor(repo: Path) -> tuple[list[str], int]:
     """The report lines and the exit code for ``repo``."""
     try:
@@ -227,14 +271,17 @@ def run_doctor(repo: Path) -> tuple[list[str], int]:
     lines: list[str] = []
     broken = False
     for gate in GATES:
+        command = hook_command(f"{gate}.py")
         try:
-            command = _wired_command(repo, gate)
+            state = _gate_entry(load_settings(repo / ".claude" / "settings.json"), gate, command)
         except SettingsMergeError as exc:
             logger.error("doctor cannot read settings: %s", exc)
-            command = None
-        if command is not None:
+            state = NAMED_NONE
+        if state == NAMED_DIFFERENT:
+            logger.error("doctor: an entry for %s is not the one that kerbtap init writes", gate)
+        if state == NAMED_EXACT:
             result, probed_shadow = _probe_gate(repo, gate, command)
-        elif (repo / ".claude" / "hooks" / f"{gate}.py").exists():
+        elif state == NAMED_DIFFERENT or (repo / ".claude" / "hooks" / f"{gate}.py").exists():
             result, probed_shadow = NOT_WIRED, False
         else:
             result, probed_shadow = NOT_INSTALLED, False
@@ -249,6 +296,9 @@ def run_doctor(repo: Path) -> tuple[list[str], int]:
     if all(line.endswith(f": {NOT_INSTALLED}") for line in lines):
         logger.error("doctor: no gate wired and no gate hook file in %s", repo)
         return [f"no kerbtap install found at {repo}"], 1
+    codex_lines, codex_broken = _codex_lines(repo)
+    lines.extend(codex_lines)
+    broken |= codex_broken
     try:
         installed, _ = git_hook_status(repo)
     except GitHookError as exc:
