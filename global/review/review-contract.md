@@ -11,7 +11,8 @@ on any pass.
 Slots: `{id}` is the change ID. `{files}` is the list of plan files. `{source}` is the Source section of
 `proposal.md`. `{base}` is the base commit of the diff. `{dispositions}` is the open findings and their fixes.
 `{question}` is the question that the operator asks the reviewer. `{spec_changes}` is the change of the plan files
-since the plan review approved them.
+since the plan review approved them. `{guidelines}` is the list of the project guideline files, or a line that says
+the project has none.
 
 ## plan
 
@@ -26,6 +27,8 @@ Read these files:
 The source is below. It is the only authority on scope.
 
 {source}
+
+{guidelines}
 
 ## plan-pass1
 
@@ -62,6 +65,10 @@ The source is below. It is the only authority on scope.
 
 {source}
 
+Guidelines come from `docs/guidelines/`. Each rule there has a number and one verbal form: `shall`, `should` or `may`.
+
+{guidelines}
+
 Spec changes after approval. This part shows each plan file that changed after the plan review approved it. A line below says if nothing changed or if no baseline exists.
 
 {spec_changes}
@@ -70,7 +77,7 @@ A change in this part that removes or weakens a requirement, a scenario or a `Ve
 
 ## code-pass1
 
-Give PASS or FAIL for each of these seven criteria. The builder had the same criteria before the build.
+Give PASS or FAIL for each of these eight criteria. The builder had the same criteria before the build.
 
 - Effectiveness: the code delivers each requirement as the approved spec tells.
 - Efficiency: the code has no part that the spec does not need. The code adds no new layer where existing code does the work.
@@ -79,10 +86,18 @@ Give PASS or FAIL for each of these seven criteria. The builder had the same cri
 - Error handling: the code catches each error on a path that the change adds or modifies. Each error gives a clear message, and the code logs it.
 - Tests: each code behaviour has a test that passes. The proof for each other requirement is the method on its `Verification:` line.
 - Compatibility: existing callers, data and configuration continue to work, unless the spec tells you that they change.
+- Guidelines: the code that the change adds or modifies breaks no `shall` rule of the project guidelines. This criterion is PASS when the project has no guidelines.
+
+Rules for the Guidelines criterion:
+
+- Report a broken `shall` rule as a P2 finding or higher.
+- Report a broken `should` rule as a P3 finding.
+- Do not report a finding for a `may` rule.
+- Give the guideline file and the rule number in each finding.
 
 If you cannot find the evidence for a criterion, give FAIL and the reason.
 
-Definition of Done: the seven criteria are PASS and the change introduced no open P1 or P2 finding. CI must also be green on the reviewed commit. The owner examines CI. You do not.
+Definition of Done: the eight criteria are PASS and the change introduced no open P1 or P2 finding. CI must also be green on the reviewed commit. The owner examines CI. You do not.
 
 ## pass1
 

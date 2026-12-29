@@ -84,7 +84,7 @@ GUARD_LIMITS = {
     "no review gate without docs/": (
         "By default the review gate covers the `.md` and `.json` files in `docs/`. `kerbtap init --review-code` "
         "adds the folders `src/` and `tests/`, and `.py` files. A file in another folder, such as a top-level "
-        "script, is not covered. A repository with code and no `docs/` folder has no review gate until you use "
+        "script, is not covered. A repository with code and no `docs/` folder other than `docs/guidelines/` has no review gate until you use "
         "that flag."
     ),
     "guards read the command": (

@@ -72,6 +72,7 @@ BYPASS_RENAMES = (
 )
 
 SOURCES_LEDGER_REL = "docs/sources-ledger.md"
+GUIDELINE_TEMPLATE_REL = "docs/guidelines/TEMPLATE.md"
 # Living logs: off the review gate. DOC_GATE_DOCS are the doc gate's docs/ members.
 DOC_GATE_DOCS = ("docs/decision-log.md", "docs/sources-ledger.md")
 LIVING_LOG_PATHS = (
@@ -80,6 +81,8 @@ LIVING_LOG_PATHS = (
     "docs/decisions.md",
     "docs/sources-ledger.md",
 )
+# The installed review gate does not guard these (GDL-008): the living logs, and the guideline template that `init` writes.
+REVIEW_EXCLUDED_PATHS = (*LIVING_LOG_PATHS, GUIDELINE_TEMPLATE_REL)
 
 LEDGER_TEMPLATE = """# Sources ledger
 
@@ -168,7 +171,15 @@ def derive_prefix(repo: Path) -> str:
 
 
 def detect_surfaces(repo: Path, review_code: bool = False) -> Surfaces:
-    docs = (repo / "docs").is_dir()
+    # A `docs/` that holds only `guidelines/` is what the template leaves in a code repository: not a docs surface (GDL-007).
+    docs_dir = repo / "docs"
+    docs = False
+    if docs_dir.is_dir():
+        try:
+            names = {p.name for p in docs_dir.iterdir() if not p.name.startswith(".")}
+        except OSError as exc:
+            raise InitError(f"cannot read {docs_dir}: {exc}") from exc
+        docs = names != {"guidelines"}
     code = (repo / "src").is_dir() or (repo / "tests").is_dir() or any(repo.glob("*.py"))
     if not docs and not code:
         # A repo with neither is almost always brand new. Gate docs by default: the
@@ -346,7 +357,7 @@ def _apply_surfaces(filename: str, text: str, surfaces: Surfaces, repo_name: str
         text = _set_tuple_constant(text, "TRACKED_PATH_PREFIXES", surfaces.review_prefixes)
         text = _set_tuple_constant(text, "TRACKED_SUFFIXES", surfaces.review_suffixes)
         if surfaces.docs:
-            text = _set_tuple_constant(text, "EXCLUDED_PATHS", LIVING_LOG_PATHS)
+            text = _set_tuple_constant(text, "EXCLUDED_PATHS", REVIEW_EXCLUDED_PATHS)
         text = _set_reviewer_agent(text)
     elif filename == "precommit_doc_consistency_guard.py":
         tracked = "".join(f'        "{p}",\n' for p in ("CLAUDE.md", *DOC_GATE_DOCS))
@@ -839,6 +850,8 @@ def init(
         _check_install_path(repo, pending_rel(repo))
     if surfaces.docs and not (repo / SOURCES_LEDGER_REL).exists():
         _check_install_path(repo, SOURCES_LEDGER_REL)
+    if (starter / GUIDELINE_TEMPLATE_REL).is_file() and not (repo / GUIDELINE_TEMPLATE_REL).exists():
+        _check_install_path(repo, GUIDELINE_TEMPLATE_REL)
     _check_install_path(repo, ".gitignore")
 
     if (differing or differing_root) and not force:
@@ -933,6 +946,17 @@ def init(
             except OSError as exc:
                 raise InitError(f"cannot write {ledger}: {exc}") from exc
             result.installed.append(SOURCES_LEDGER_REL)
+
+    # The guideline template is the user's to edit, so it is written only when absent, with no `--force` path (GDL-001).
+    template_src = starter / GUIDELINE_TEMPLATE_REL
+    template_dest = repo / GUIDELINE_TEMPLATE_REL
+    if template_src.is_file() and not template_dest.exists():
+        try:
+            template_dest.parent.mkdir(parents=True, exist_ok=True)
+            template_dest.write_bytes(template_src.read_bytes())
+        except OSError as exc:
+            raise InitError(f"cannot write {template_dest}: {exc}") from exc
+        result.installed.append(GUIDELINE_TEMPLATE_REL)
 
     added = _write_gitignore(repo)
     if added:

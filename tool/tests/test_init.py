@@ -1139,7 +1139,7 @@ def _stage(repo: Path, *paths: str) -> None:
 
 
 def test_init_writes_the_exclusions(tmp_path: Path) -> None:
-    assert set(_excluded(_docs_repo(tmp_path))) == set(LIVING_LOGS)
+    assert set(_excluded(_docs_repo(tmp_path))) == set(LIVING_LOGS) | {"docs/guidelines/TEMPLATE.md"}
 
 
 def test_reinit_force_writes_the_exclusions(tmp_path: Path) -> None:
@@ -1147,7 +1147,7 @@ def test_reinit_force_writes_the_exclusions(tmp_path: Path) -> None:
     gate = repo / ".claude/hooks/precommit_review_guard.py"
     gate.write_text((Path(__file__).parent / "data/review_guard_0_5_0.py").read_text(encoding="utf-8"), encoding="utf-8")
     init(repo=repo, source_repo=SOURCE_REPO, run_tests=False, force=True)
-    assert set(_excluded(repo)) == set(LIVING_LOGS)
+    assert set(_excluded(repo)) == set(LIVING_LOGS) | {"docs/guidelines/TEMPLATE.md"}
     _stage(repo, "docs/decision-log.md")
     assert _commit_decision(repo) == ""
     _git(["reset", "-q"], repo)
@@ -1240,3 +1240,70 @@ def test_linked_worktree_install_denies_the_mode_file_in_use(tmp_path: Path) -> 
     assert module.gate_mode(str(linked), "precommit_review_guard") == "shadow"  # it reads the main worktree's file
     assert any(_rule_matches(rule, mode.resolve()) for rule in rules)
     assert not any(_rule_matches(rule, (main / "src" / "a.py").resolve()) for rule in rules)
+
+
+def test_init_writes_guideline_template(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    init(repo=repo, source_repo=SOURCE_REPO, run_tests=False)
+    shipped = (SOURCE_REPO / "starter/docs/guidelines/TEMPLATE.md").read_bytes()
+    assert (repo / "docs/guidelines/TEMPLATE.md").read_bytes() == shipped
+
+
+def test_init_keeps_user_guidelines(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "docs/guidelines").mkdir(parents=True)
+    (repo / "docs/guidelines/TEMPLATE.md").write_bytes(b"my edited template\n")
+    (repo / "docs/guidelines/naming.md").write_bytes(b"my guideline\n")
+    init(repo=repo, source_repo=SOURCE_REPO, run_tests=False, force=True)
+    assert (repo / "docs/guidelines/TEMPLATE.md").read_bytes() == b"my edited template\n"
+    assert (repo / "docs/guidelines/naming.md").read_bytes() == b"my guideline\n"
+
+
+def test_guideline_template_adds_no_gate(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "src").mkdir()
+    init(repo=repo, source_repo=SOURCE_REPO, run_tests=False)
+    first = sorted(p.name for p in (repo / ".claude/hooks").glob("*.py"))
+    assert (repo / "docs/guidelines/TEMPLATE.md").is_file()
+    init(repo=repo, source_repo=SOURCE_REPO, run_tests=False)
+    assert sorted(p.name for p in (repo / ".claude/hooks").glob("*.py")) == first
+    assert not detect_surfaces(repo).docs
+
+
+def test_hidden_file_is_no_docs_surface(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "src").mkdir()
+    (repo / "docs/guidelines").mkdir(parents=True)
+    (repo / "docs/.DS_Store").write_bytes(b"")
+    assert not detect_surfaces(repo).docs
+
+
+def test_review_gate_skips_guideline_template(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "docs").mkdir()
+    init(repo=repo, source_repo=SOURCE_REPO, run_tests=False)
+    path = repo / ".claude/hooks/precommit_review_guard.py"
+    spec = importlib.util.spec_from_file_location("installed_review_guard", path)
+    guard = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(path.parent))
+    try:
+        spec.loader.exec_module(guard)
+    finally:
+        sys.path.remove(str(path.parent))
+    assert not guard._on_surface("docs/guidelines/TEMPLATE.md")
+    assert guard._on_surface("docs/guidelines/naming.md")
+
+
+def test_unreadable_docs_folder_is_an_init_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _repo(tmp_path)
+    (repo / "docs").mkdir()
+    real = Path.iterdir
+
+    def deny(self: Path):
+        if self == repo / "docs":
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self)
+
+    monkeypatch.setattr(Path, "iterdir", deny)
+    with pytest.raises(InitError, match=r"cannot read .*docs.*Permission denied"):
+        detect_surfaces(repo)

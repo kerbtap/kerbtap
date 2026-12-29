@@ -129,7 +129,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     rvb = sub.add_parser(
         "review-brief",
-        help="Run the packaged review_brief.py (brief, scope, required, log) with the same arguments and exit code.",
+        help="Run the packaged review_brief.py (brief, guidelines, scope, required, log) with the same arguments and exit code.",
     )
     rvb.add_argument("review_brief_args", nargs=argparse.REMAINDER, metavar="ARGS", help="Passed on unchanged.")
 

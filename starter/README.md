@@ -47,5 +47,6 @@ CLAUDE.md         project-rules skeleton
 AGENTS.md         points Codex to CLAUDE.md (with --codex)
 .codex/agents/    agents for Codex (with --codex)
 openspec/         the spec workspace that init installs
+docs/guidelines/  TEMPLATE.md (your development guidelines, ISO/IEC Directives Part 2 format; init writes it when absent)
 .mcp.json         project-scoped MCP servers (code-review-graph)
 ```

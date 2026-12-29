@@ -8,6 +8,7 @@ proposal's Source section copied into it unchanged (spec REV-001 to REV-009, cha
     review_brief.py log   <ID> plan|code --passes N --blockers N --out-of-scope N [--root DIR]
     review_brief.py required plan|code --tier N      (exit 0 = required under KERBTAP_REVIEW_LEVEL)
     review_brief.py scope <ID> [--base REF] [--root DIR]   (plan files against the branch diff, SCP-001)
+    review_brief.py guidelines [--root DIR]   (format check of `docs/guidelines/`, GDL-002 to GDL-004)
 
 `brief` runs `openspec validate --strict` on the change first (pinned version, telemetry off) and refuses an
 invalid change. `log` appends one JSON line to `<state folder>/telemetry/reviews.jsonl` (REV-009). A plan pass
@@ -36,7 +37,7 @@ from pathlib import Path
 TEMPLATE = Path(__file__).resolve().parent / "review-contract.md"
 OPENSPEC = "@fission-ai/openspec@1.16.0"
 KINDS = ("plan", "code")
-SLOT = re.compile(r"\{(id|files|source|base|dispositions|question|spec_changes)\}")
+SLOT = re.compile(r"\{(id|files|source|base|dispositions|question|spec_changes|guidelines)\}")
 
 
 class BriefError(Exception):
@@ -143,6 +144,140 @@ def plan_refusals(root: Path, path: Path, proposal: str) -> None:
                          + ". Keep one `SHALL` in each statement: split the requirement, or write the statement with one `SHALL`")
 
 
+GUIDELINES_DIR = "docs/guidelines"
+GUIDELINES_TEMPLATE = "TEMPLATE.md"
+# A file here that an agent cannot read as a guideline (GDL-003).
+NOT_MARKDOWN = (".doc", ".docx", ".pdf", ".rtf", ".odt", ".txt", ".html")
+CLAUSES = ((1, "scope"), (2, "normative references"), (3, "terms and definitions"))
+CLAUSE_HEADING = re.compile(r"^## (\d+)\.?\s+(\S.*?)\s*#*\s*$")
+RULE_HEADING = re.compile(r"^### (\d+\.\d+)\.?\s+(\S.*?)\s*#*\s*$")
+FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
+NOTE_PARAGRAPH = re.compile(r"^\s*(NOTE|EXAMPLE)\b")
+VERBAL_FORM = re.compile(r"\b(shall|should|may|must)\b", re.I)
+
+
+def next_fence(fence: str | None, line: str) -> tuple[str | None, bool]:
+    """Track a fenced code block: (the open fence after `line`, whether `line` is a fence line or inside a block)."""
+    mark = FENCE.match(line)
+    if fence is None:
+        return (mark.group(1), True) if mark else (None, False)
+    closes = mark and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence)
+    return (None if closes else fence), True
+
+
+def rule_text(lines: list[str]) -> str:
+    """The statement of a rule: its lines without code blocks, text in backticks, and `NOTE` or `EXAMPLE` paragraphs."""
+    kept: list[str] = []
+    fence = None
+    skipping = False
+    for line in lines:
+        fence, in_code = next_fence(fence, line)
+        if in_code:
+            continue
+        if not line.strip():
+            skipping = False
+        elif NOTE_PARAGRAPH.match(line):
+            skipping = True
+        if not skipping:
+            kept.append(line)
+    return BACKTICKS.sub("", "\n".join(kept))
+
+
+def check_guideline_text(rel: str, text: str) -> list[str]:
+    """The format errors of one guideline document, as `path:line: message` (GDL-002, GDL-003)."""
+    errors: list[str] = []
+    clauses: list[tuple[int, int, str]] = []  # (line, number, title) of each numbered `##` heading
+    rules: dict[int, list[tuple[int, str, list[str]]]] = {}  # clause line -> (line, number, body lines)
+    clause = None
+    rule = None
+    fence = None
+    for n, line in enumerate(text.splitlines(), 1):
+        fence, in_code = next_fence(fence, line)
+        heading = None if in_code else CLAUSE_HEADING.match(line)
+        if heading:
+            clause = n
+            clauses.append((n, int(heading.group(1)), heading.group(2)))
+            rules[n], rule = [], None
+        elif not in_code and line.startswith("## "):
+            clause, rule = None, None  # an unnumbered clause, such as a foreword: it holds no rule
+        elif not in_code and clause is not None and RULE_HEADING.match(line):
+            rule = (n, RULE_HEADING.match(line).group(1), [])
+            rules[clause].append(rule)
+        elif rule is not None:
+            rule[2].append(line)
+
+    found = {num: (n, title) for n, num, title in clauses}
+    last = 0
+    for num, name in CLAUSES:
+        if num not in found:
+            errors.append(f"{rel}:1: missing clause `## {num} {name.capitalize()}`")
+        elif found[num][1].lower() != name:
+            errors.append(f"{rel}:{found[num][0]}: clause {num} is `{found[num][1]}`; it shall be `{name.capitalize()}`")
+        elif found[num][0] < last:
+            errors.append(f"{rel}:{found[num][0]}: clause {num} comes after a later clause; keep clauses 1, 2 and 3 in sequence")
+        else:
+            last = found[num][0]
+    later = [c for c in clauses if c[1] > 3]
+    last_numbered = max((found[num][0] for num, _ in CLAUSES if num in found), default=None)
+    for n, num, _title in later:
+        if last_numbered is not None and n < last_numbered:
+            errors.append(f"{rel}:{n}: clause {num} comes before clause 1, 2 or 3; put clauses 1, 2 and 3 first")
+    if not later:
+        errors.append(f"{rel}:1: no numbered clause after clause 3; add `## 4 <group>` with its rules")
+    for n, num, title in later:
+        if not rules[n]:
+            errors.append(f"{rel}:{n}: clause {num} `{title}` has no numbered rule; add `### {num}.1 <title>`")
+        for rn, number, body in rules[n]:
+            forms = {m.group(1).lower() for m in VERBAL_FORM.finditer(rule_text(body))}
+            if "must" in forms:
+                errors.append(f"{rel}:{rn}: rule {number} uses `must`; use `shall` for a requirement")
+            elif not forms:
+                errors.append(f"{rel}:{rn}: rule {number} has no verbal form; use `shall`, `should` or `may`")
+            if len(forms - {"must"}) > 1:
+                errors.append(f"{rel}:{rn}: rule {number} has two verbal forms "
+                              f"({' and '.join(sorted(forms - {'must'}))}); keep one")
+    return errors
+
+
+def check_guidelines(root: Path) -> tuple[list[str], list[str]]:
+    """(the guideline documents, every format error) of the project at `root`, with paths from `root` (GDL-002 to GDL-004).
+
+    The documents are each `.md` file below `docs/guidelines/` except the template.
+    """
+    folder = root / GUIDELINES_DIR
+    names: list[str] = []
+    errors: list[str] = []
+    for f in sorted(p for p in folder.rglob("*") if p.is_file()) if folder.is_dir() else []:
+        rel = f.relative_to(root).as_posix()
+        if f.suffix.lower() in NOT_MARKDOWN:
+            errors.append(f"{rel}:1: an agent cannot read this file as a guideline; "
+                          f"write it as Markdown from {GUIDELINES_DIR}/{GUIDELINES_TEMPLATE}")
+        elif f.suffix.lower() == ".md" and f != folder / GUIDELINES_TEMPLATE:
+            names.append(rel)
+            try:
+                errors += check_guideline_text(rel, read(f))
+            except BriefError as exc:
+                errors.append(f"{rel}:1: {exc}")
+    return names, errors
+
+
+def guidelines_text(names: list[str]) -> str:
+    """The `{guidelines}` text of a brief."""
+    if not names:
+        return "This project has no guidelines."
+    return "The project guidelines are in these files:\n\n" + "\n".join(f"- `{n}`" for n in names)
+
+
+def guidelines(args: argparse.Namespace) -> int:
+    """The `guidelines` command: the documents on stdout and exit 0, or each format error on stderr and exit 2."""
+    names, errors = check_guidelines(Path(args.root).resolve())
+    for line in errors:
+        print(line, file=sys.stderr)
+    if not errors:
+        print("\n".join(names) if names else "no guidelines")
+    return 2 if errors else 0
+
+
 def validate(root: Path, change_id: str, timeout: int) -> None:
     if shutil.which("npx") is None:
         raise BriefError("npx not found; install Node 22.12+ to run openspec validate")
@@ -181,6 +316,10 @@ def build(args: argparse.Namespace) -> str:
     if args.kind == "plan":
         source_section(path, proposal)  # a proposal with no Source gets that refusal first
         plan_refusals(root, path, proposal)
+    names, errors = check_guidelines(root)
+    if errors:
+        raise BriefError("the guideline documents have format errors; correct them first (GDL-004):\n"
+                         + "\n".join(errors))
     if not args.no_validate:
         validate(root, args.id, args.validate_timeout)
 
@@ -196,6 +335,7 @@ def build(args: argparse.Namespace) -> str:
         "dispositions": dispositions,
         "question": question,
         "spec_changes": spec_changes,
+        "guidelines": guidelines_text(names),
     }
     # One substitution pass: text copied in (source, dispositions, question) is never scanned for slots.
     brief = SLOT.sub(lambda m: values[m.group(1)], body).strip("\n") + "\n"
@@ -469,6 +609,9 @@ def parser() -> argparse.ArgumentParser:
     sc.add_argument("--base", default=None, help="diff base (default: origin/main, else main)")
     sc.add_argument("--root", default=str(Path.cwd()), help="the project directory (default: the current directory)")
 
+    g = sub.add_parser("guidelines", help="check the format of the guideline documents below docs/guidelines/")
+    g.add_argument("--root", default=str(Path.cwd()), help="the project directory (default: the current directory)")
+
     r = sub.add_parser("required", help=f"exit 0 if the review is required under {LEVEL_VAR}, 1 if not")
     r.add_argument("kind", choices=KINDS)
     r.add_argument("--tier", type=int, required=True, choices=(1, 2, 3),
@@ -495,6 +638,8 @@ def main(argv: list[str] | None = None) -> int:
             needed = required(args.kind, args.tier)
             print(f"{args.kind} review {'required' if needed else 'not required'} for Tier {args.tier}")
             return 0 if needed else 1
+        if args.cmd == "guidelines":
+            return guidelines(args)
         if args.cmd == "scope":
             print(scope(args))
             return 0

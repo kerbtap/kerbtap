@@ -52,8 +52,8 @@ Verification: inspection of the Definition of Done in `global/review/review-cont
 
 ### Requirement: REV-005 Code review
 The code review SHALL receive the approved plan (the proposal as the brief, the specs and `tasks.md`) and the
-diff, and return PASS or FAIL on each of seven criteria that the builder also receives before it builds.
-Verification: `test_code_brief_has_seven_criteria` in `scripts/test_review_brief.py`.
+diff, and return PASS or FAIL on each of eight criteria that the builder also receives before it builds.
+Verification: `test_code_brief_has_eight_criteria` in `scripts/test_review_brief.py`.
 
 #### Scenario: Criteria
 - **WHEN** the reviewer scores the diff
@@ -66,18 +66,20 @@ Verification: `test_code_brief_has_seven_criteria` in `scripts/test_review_brief
   - Tests: every code behaviour has a test that passes; every other requirement is proven as its Verification line
     states
   - Compatibility: existing callers, data and config still work, unless the spec says otherwise
+  - Guidelines: the code that the change adds or modifies breaks no `shall` rule of the project's guidelines; PASS
+    when the project has none
 
 #### Scenario: Missing evidence
 - **WHEN** the reviewer cannot find evidence for a criterion
 - **THEN** that row is FAIL with the reason, never an assumed PASS
 
 ### Requirement: REV-006 Code review Definition of Done
-The code review SHALL be done when all seven criteria are PASS, no P1 or P2 finding introduced by the change is
+The code review SHALL be done when all eight criteria are PASS, no P1 or P2 finding introduced by the change is
 open, and CI is green on the reviewed commit.
 Verification: inspection of the Definition of Done in `global/review/review-contract.md` `## code-pass1`.
 
 #### Scenario: CI red after approval
-- **WHEN** the reviewer passes all seven criteria and CI fails on that commit
+- **WHEN** the reviewer passes all eight criteria and CI fails on that commit
 - **THEN** the code review is not done
 
 ### Requirement: REV-007 Findings
@@ -244,3 +246,11 @@ Verification: `python3 scripts/test_review_brief.py`.
 - **WHEN** a pass 1 plan brief is built
 - **THEN** Step 2 names three conditions and has no `SHALL`
 `Verification: test_contract_scope_and_shall_rules`
+
+### Requirement: REV-020 The verbal form sets the severity
+The review contract SHALL tell the reviewer to report a broken `shall` rule as P2 or higher, a broken `should` rule as P3, and no finding for a `may` rule, each finding with the guideline file and the rule number.
+Verification: `test_contract_guideline_severity` in `scripts/test_review_brief.py`.
+
+#### Scenario: Pass 1 code brief
+- **WHEN** a pass 1 code brief is built
+- **THEN** it has the three rules and asks for the file and the rule number

@@ -30,10 +30,11 @@ claude plugin install kerbtap-research@kerbtap --scope user
 - Derives the bypass prefix from the directory name: `carbonLedger` gets `CARBONLEDGER_REVIEWED`. `--prefix` overrides it.
 - Points each gate at the surfaces it finds, and drops any gate with no surface. It prints the dropped gates.
 - Writes `CLAUDE.md`, with a hook table, only when the repository has none.
+- Writes `docs/guidelines/TEMPLATE.md` when that file is absent. It never replaces a file in `docs/guidelines/`, also with `--force`. The template is Markdown with the clauses `1 Scope`, `2 Normative references` and `3 Terms and definitions`, then numbered rules, each with one of `shall`, `should` and `may`. Steps and limits: [USER-MANUAL.md](USER-MANUAL.md#3-your-development-guidelines).
 - In a git work tree, installs a `pre-commit` hook that runs the commit gates on commits made outside Claude Code.
 - Runs the installed gate tests and exits `1` if any fail. Flags: `kerbtap init --help`.
 - Surface `docs/`: the review gate covers `.md` and `.json` under `docs/`. The fact-claim gate is installed, and `docs/sources-ledger.md` is created.
-- Surface code (`src/`, `tests/` or a top-level `.py`): `--review-code` adds the folders `src/` and `tests/`, and `.py` files, to the review gate. Without a `docs/` folder, the gate then covers only the `.py` files in `src/` and `tests/`. A top-level script is not covered. With no `docs/` folder and without the flag, `init` installs no review gate.
+- Surface code (`src/`, `tests/` or a top-level `.py`): `--review-code` adds the folders `src/` and `tests/`, and `.py` files, to the review gate. Without a `docs/` folder other than `docs/guidelines/`, the gate then covers only the `.py` files in `src/` and `tests/`. A top-level script is not covered. With no `docs/` folder other than `docs/guidelines/` and without the flag, `init` installs no review gate.
 
 ## 4. An existing `.claude/` or `CLAUDE.md`
 
@@ -55,7 +56,7 @@ kerbtap init
 kerbtap doctor
 ```
 
-When `init` names a file, diff it, then re-run with `--force`.
+When `init` names a file, diff it, then re-run with `--force`. An upgrade also adds `docs/guidelines/TEMPLATE.md` when that file is absent.
 
 ## 7. Older installs
 

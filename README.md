@@ -22,6 +22,7 @@ Once installed, Claude Code in your repository:
 - plans each change before it writes code. A second model (Codex) reviews the code, and also the plan when the change is architectural or high-risk;
 - cannot commit to your reviewed paths until it states, with a reason, that the change was reviewed. Each refusal and each statement is logged;
 - cannot push to `main`, run `git push --force` or `git reset --hard`, or print a credential with a command such as `cat .env`;
+- checks each change against your development guidelines in `docs/guidelines/`, written in the ISO/IEC Directives, Part 2 format. A broken `shall` rule blocks the code review;
 - starts each session from the branch, the working tree and the last decision, and ends it with a handoff.
 
 ## Install
@@ -48,7 +49,8 @@ Steps and limits: [INSTALL.md](INSTALL.md#10-other-agents).
 
 - The hooks see only the tool calls of an agent that runs them: Claude Code, Codex, Cursor or Copilot CLI. Outside them, the git `pre-commit` hook runs the commit gates, and `git commit --no-verify` skips that hook. Claude Code turns it off for its own commits while `/ship` or `/steward` watches a pull request.
 - The commit gate does not check that a review took place. It opens when the commit command gives a reason, and it logs the reason.
-- By default the review gate covers the `.md` and `.json` files in `docs/`. `kerbtap init --review-code` adds the folders `src/` and `tests/`, and `.py` files. A file in another folder, such as a top-level script, is not covered. A repository with code and no `docs/` folder has no review gate until you use that flag.
+- By default the review gate covers the `.md` and `.json` files in `docs/`. `kerbtap init --review-code` adds the folders `src/` and `tests/`, and `.py` files. A file in another folder, such as a top-level script, is not covered. A repository with code and no `docs/` folder other than `docs/guidelines/` has no review gate until you use that flag.
+- The guideline check is a model's reading of the rules. It can miss a broken rule. A change with no code review is not checked, and the check needs `codex`.
 - The guards read the command, not its effect. The push guard judges a push by the folder where the command starts, so `cd other-repo && git push` can reach `main` there. It does not see a push in a script or a variable. `git push --force-with-lease` and `git push origin +branch` are allowed. The credential guard is a partial list: it refuses `cat .env` and `env`, and allows `gh auth token`.
 - `kerbtap init` stops Claude's edit tools from changing the installed hooks, `.claude/settings.json` and `gate-mode.json`. A shell command, such as a script, can still change these files.
 - In a Claude Code cloud session the plugin does not load, so the machine-wide guards do not run. The project gates run in a session that starts with one repository, and not in a project thread.
