@@ -76,6 +76,7 @@
 - All code building goes to `kerbtap:builder`, which works only from the planner's plan.
 - Plan and code review go to `kerbtap:reviewer`.
 - All documentation updates go to `kerbtap:scribe`.
+- In Codex the names have no `kerbtap:` prefix.
 - A second opinion goes through `/advisor`.
 - Read-only code search goes to the built-in `Explore` agent.
 - All web search and fact-based research go to `kerbtap-research:researcher` when it exists. Research uses `pwm` when it is installed, and the host's web tools (`WebSearch`, `WebFetch`) when it is not.

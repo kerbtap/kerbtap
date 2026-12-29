@@ -205,6 +205,30 @@ def test_git_adapter_silent(tmp_path: Path) -> None:
     assert code == 1
 
 
+def test_git_adapter_fires_with_no_review_gate(tmp_path: Path) -> None:
+    results, code = _results(_install(tmp_path, adapter=True, code=True, docs=False))
+    assert results[REVIEW] == "not installed"
+    assert results["git adapter"] == "fires (shadow)"
+    assert code == 0
+
+
+def test_git_adapter_silent_with_no_review_gate(tmp_path: Path) -> None:
+    repo = _install(tmp_path, adapter=True, code=True, docs=False)
+    (repo / ".claude" / "git-hooks" / "pre_commit.py").write_text(ALLOW_SCRIPT, encoding="utf-8")
+    results, code = _results(repo)
+    assert results["git adapter"] == "silent"
+    assert code == 1
+
+
+def test_git_adapter_crashed_on_unreadable_output(tmp_path: Path) -> None:
+    repo = _install(tmp_path, adapter=True, code=True, docs=False)
+    script = "import sys\nsys.stderr.buffer.write(b'\\xff')\nsys.exit(0)\n"
+    (repo / ".claude" / "git-hooks" / "pre_commit.py").write_text(script, encoding="utf-8")
+    results, code = _results(repo)
+    assert results["git adapter"] == "crashed"
+    assert code == 1
+
+
 def _edit_settings(repo: Path, change) -> None:
     settings = repo / ".claude" / "settings.json"
     data = json.loads(settings.read_text(encoding="utf-8"))

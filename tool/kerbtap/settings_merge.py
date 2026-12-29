@@ -12,7 +12,8 @@ replace the file, losing whatever the user had wired. The merge instead:
 * adds the rendered entries, joining an existing matcher group where one matches;
 * adds each rendered ``permissions.deny`` rule the file lacks, after the user's own rules;
 * replaces a ``_comment`` that is, in full, the rendered one as an earlier release wrote it (``DENY_SENTENCE``
-  read as ``OLD_DENY_SENTENCE``); any other ``_comment`` stays whole;
+  read as ``OLD_DENY_SENTENCE``, ``HOOKS_SENTENCE`` as ``OLD_HOOKS_SENTENCE``, and the earlier bypass sentence); any other ``_comment`` stays
+  whole;
 * keeps every other entry, event and top-level key as it was (a key kerbtap renders is
   added only when the file lacks it).
 
@@ -37,6 +38,40 @@ DENY_SENTENCE = (
     "permissions.deny stops Claude's edit tools from changing the installed hooks, "
     ".claude/settings.json and gate-mode.json; a shell command still can."
 )
+
+# The `_comment` sentence on the machine-wide hooks: today's, and the one earlier releases wrote.
+OLD_HOOKS_SENTENCE = (
+    "Generic safety hooks live in ~/.claude/hooks and apply to every project automatically \u2014 "
+    "do not re-wire them here."
+)
+HOOKS_SENTENCE = (
+    "Generic safety hooks run from the kerbtap plugin (`claude plugin install kerbtap@kerbtap --scope user`) "
+    "and apply to every project automatically \u2014 do not re-wire them here."
+)
+
+
+# The bypass sentence of the `_comment`: today's names two variables, and earlier releases named a third.
+_BYPASS_RE = re.compile(r"Bypass env vars: (\w+)_REVIEWED, \1_CLAIM_VERIFIED\.")
+
+
+def _old_bypass(match: re.Match) -> str:
+    prefix = match.group(1)
+    return f"Bypass env vars: {prefix}_REVIEWED, {prefix}_DOC_REVIEWED, {prefix}_CLAIM_VERIFIED."
+
+
+def earlier_comments(comment: str) -> set[str]:
+    """The ``_comment`` texts that earlier releases wrote in place of ``comment``."""
+    forms = {
+        (_BYPASS_RE.sub(_old_bypass, comment) if old_bypass else comment)
+        .replace(HOOKS_SENTENCE, hooks)
+        .replace(DENY_SENTENCE, deny)
+        for old_bypass in (False, True)
+        for hooks in (HOOKS_SENTENCE, OLD_HOOKS_SENTENCE)
+        for deny in (DENY_SENTENCE, OLD_DENY_SENTENCE)
+    }
+    forms.discard(comment)
+    return forms
+
 
 _HOOK_REF_RE = re.compile(r"""(?:^|[\s"'/=])\.claude/hooks/([A-Za-z0-9_]+\.py)(?![\w.])""")
 
@@ -129,7 +164,8 @@ def merge_hooks(existing: dict, rendered: dict, owned_commands: set[str], owned_
     if wanted:
         deny = result.setdefault("permissions", {}).setdefault("deny", [])
         deny.extend(rule for rule in wanted if rule not in deny)
-    if wanted and result.get("_comment") == rendered.get("_comment", "").replace(DENY_SENTENCE, OLD_DENY_SENTENCE):
+    current = result.get("_comment")
+    if wanted and isinstance(current, str) and current in earlier_comments(rendered.get("_comment", "")):
         result["_comment"] = rendered["_comment"]
     return result
 

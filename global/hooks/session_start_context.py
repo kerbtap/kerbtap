@@ -11,7 +11,7 @@ commits, and the newest decision-log headline with an age note when the log has
 gone stale. It states no rules — the project's doctrine lives in its ``CLAUDE.md``
 and is loaded separately; duplicating it here would create a second copy to drift.
 
-User-tier hook: project-agnostic, wired once in ``~/.claude/settings.json``, fires
+User-tier hook: project-agnostic, wired in the plugin's ``hooks/hooks.json``, fires
 in every repository. The decision-log location is discovered from
 :data:`DECISION_LOG_CANDIDATES` rather than hardcoded, so a project that keeps its
 log somewhere else simply gets the git half of the context.

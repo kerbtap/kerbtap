@@ -16,6 +16,7 @@ from kerbtap.collect.enforcement_layer import MATCHED, observe
 from kerbtap.init import GATE_DENY_RULES, InitError, derive_prefix, hook_command, init, project_hook_files
 from kerbtap.machine import machine_hook_command
 from kerbtap.settings_merge import (
+    DENY_SENTENCE,
     SettingsMergeError,
     load_settings,
     merge_hooks,
@@ -207,6 +208,39 @@ class TestProjectInstall:
         data = json.loads((repo / ".claude/settings.json").read_text())
         assert data["permissions"]["deny"] == list(GATE_DENY_RULES)
         assert data["_comment"] == new_comment
+
+    def test_a_0_6_2_install_gets_the_new_comment_and_keeps_its_rules(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        new_comment = json.loads((repo / ".claude/settings.json").read_text())["_comment"]
+        prefix = derive_prefix(repo)
+        release_0_6_2 = (
+            "Per-repo hook wiring installed by `kerbtap init`. Generic safety hooks live in "
+            "~/.claude/hooks and apply to every project automatically \u2014 do not re-wire them here. "
+            f"Bypass env vars: {prefix}_REVIEWED, {prefix}_DOC_REVIEWED, "
+            f"{prefix}_CLAIM_VERIFIED. {DENY_SENTENCE}"
+        )
+        assert release_0_6_2 != new_comment
+        self._rewrite(repo, _comment=release_0_6_2)
+        init(repo, REPO, force=True, run_tests=False)
+        data = json.loads((repo / ".claude/settings.json").read_text())
+        assert data["_comment"] == new_comment
+        assert data["permissions"]["deny"] == list(GATE_DENY_RULES)
+
+    @pytest.mark.parametrize("comment", [["team note"], {}, 3, None], ids=["list", "object", "number", "null"])
+    def test_a_comment_that_is_not_text_is_kept(self, tmp_path: Path, comment: object) -> None:
+        repo = self._repo(tmp_path)
+        self._rewrite(repo, _comment=comment, permissions={"deny": []})
+        init(repo, REPO, force=True, run_tests=False)
+        assert json.loads((repo / ".claude/settings.json").read_text())["_comment"] == comment
+
+    def test_the_comment_names_only_the_bypasses_that_work(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        comment = json.loads((repo / ".claude/settings.json").read_text())["_comment"]
+        prefix = derive_prefix(repo)
+        assert f"{prefix}_REVIEWED" in comment and f"{prefix}_CLAIM_VERIFIED" in comment
+        assert "DOC_REVIEWED" not in comment
+        template = json.loads((REPO / "starter/.claude/settings.json").read_text())["_comment"]
+        assert "DOC_REVIEWED" not in template
 
     def test_a_note_added_to_the_kerbtap_comment_is_kept(self, tmp_path: Path) -> None:
         repo = self._repo(tmp_path)

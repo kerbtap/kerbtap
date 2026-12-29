@@ -4,7 +4,7 @@ description: Create and review distinctive web frontends with both aesthetic int
 ---
 
 <!-- Installed example — this file contains project-specific assumptions. Adapt it to this repository or delete it before relying on it. -->
-<!-- (SvelteKit + Tailwind), and the whole "<PROJECT> surfaces" section near the end are -->
+<!-- Project-specific parts: the stack (SvelteKit + Tailwind), and the whole "<PROJECT> surfaces" section near the end are -->
 <!-- project-specific (signup site, Console, HTML email, Telegram). Replace those with your -->
 <!-- real surfaces + stack; the discipline rules below them are universal. -->
 
@@ -164,10 +164,10 @@ Apply rules in priority order. CRITICAL > HIGH > MEDIUM > LOW.
 <!-- paths and memory keys. Replace with YOUR surfaces, or delete if the rules above suffice. -->
 
 Apply this skill to:
-- **Signup site** (`apps/signup/`) — SvelteKit. Public-facing; first impression.
-- **Console** (`src/console/`) — internal operator UI; correctness > flair.
+- **<PUBLIC_SURFACE>** (`<PUBLIC_PATH>`) — public-facing; first impression.
+- **<OPERATOR_SURFACE>** (`<OPERATOR_PATH>`) — internal operator UI; correctness > flair.
 - **HTML email templates** — limited CSS subset; inline styles required by most clients; `tabular-nums` for prices.
-- **Telegram messages** — minimal HTML (`<b>`, `<a>`, line breaks). No CSS, no images >5MB, character limits apply.
+- **<MESSAGE_SURFACE>** — minimal HTML and no CSS; check the platform's limits for markup, images and length.
 
 Out of scope:
 - Charts / data viz (no client-facing charts yet).

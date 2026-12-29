@@ -43,8 +43,8 @@ Verification: `test_plan_brief_copies_source_verbatim` in `scripts/test_review_b
 - **THEN** the scope check fails
 
 ### Requirement: REV-004 Plan review Definition of Done
-The plan review SHALL be done when scope is PASS, every requirement is PASS, and no P1 or P2 finding in the plan is open.
-Verification: inspection of the Definition of Done in `global/review/review-contract.md` `## plan`.
+The plan review SHALL be done when scope is PASS, every requirement is PASS, Step 3 finds no missing requirement, and no P1 or P2 finding in the plan is open.
+Verification: inspection of the Definition of Done in `global/review/review-contract.md` `## plan-pass1`.
 
 #### Scenario: One requirement fails
 - **WHEN** scope is PASS and one requirement is FAIL
@@ -74,7 +74,7 @@ Verification: `test_code_brief_has_seven_criteria` in `scripts/test_review_brief
 ### Requirement: REV-006 Code review Definition of Done
 The code review SHALL be done when all seven criteria are PASS, no P1 or P2 finding introduced by the change is
 open, and CI is green on the reviewed commit.
-Verification: inspection of the Definition of Done in `global/review/review-contract.md` `## code`.
+Verification: inspection of the Definition of Done in `global/review/review-contract.md` `## code-pass1`.
 
 #### Scenario: CI red after approval
 - **WHEN** the reviewer passes all seven criteria and CI fails on that commit
@@ -90,31 +90,31 @@ Verification: inspection of the finding rules in `global/review/review-contract.
 - **THEN** it does not block and goes to the owner as a candidate ticket
 
 ### Requirement: REV-009 Telemetry
-Each review SHALL append one line to `.governor/telemetry/reviews.jsonl` with the change ID, review type, passes,
-blockers raised and out-of-scope findings.
-Verification: `.governor/telemetry/reviews.jsonl` has one line after the first review.
+Each run of `review_brief.py log` SHALL append one line to `<state folder>/telemetry/reviews.jsonl` with the change ID,
+review type, passes, open blockers and out-of-scope findings.
+Verification: `python3 scripts/test_review_brief.py`, the log cases.
 
 #### Scenario: Pilot read-out
-- **WHEN** five Tier 2 tickets have closed under this process
-- **THEN** the owner reads the telemetry at `/wrap-up` and decides whether to port it
+- **WHEN** the owner reads the file after two runs of `log` for one change
+- **THEN** it has one line for each run, with the change ID, the review type and the counts
 
 ### Requirement: REV-010 Review level
-`GOVERNOR_REVIEW_LEVEL` SHALL set which work gets each Codex review: 1 all Tier 2+ work gets both; 2 (default)
+`KERBTAP_REVIEW_LEVEL` SHALL set which work gets each Codex review: 1 all Tier 2+ work gets both; 2 (default)
 the code review covers Tier 2+ and the plan review Tier 1 and architectural work only; 3 both cover Tier 1 and
-architectural work only.
+architectural work only. `GOVERNOR_REVIEW_LEVEL`, the old name, counts only when `KERBTAP_REVIEW_LEVEL` is unset or empty.
 Verification: `python3 scripts/test_review_brief.py`, the review-level matrix.
 
 #### Scenario: Variable unset
-- **WHEN** `GOVERNOR_REVIEW_LEVEL` is unset and the work is Tier 2
+- **WHEN** the two variables are unset or empty and the work is Tier 2
 - **THEN** the code review is required and the plan review is not
 
 #### Scenario: Variable unset, Tier 1
-- **WHEN** `GOVERNOR_REVIEW_LEVEL` is unset and the work is Tier 1
+- **WHEN** the two variables are unset or empty and the work is Tier 1
 - **THEN** both reviews are required
 
 #### Scenario: Unknown value
-- **WHEN** `GOVERNOR_REVIEW_LEVEL` is `4`
-- **THEN** `scripts/review_brief.py required` exits 2 and names the valid values
+- **WHEN** `KERBTAP_REVIEW_LEVEL` is `4`
+- **THEN** `review_brief.py required` exits 2 and names the valid values
 
 ### Requirement: REV-011 A repeated finding class stops the review
 A review SHALL stop on a failed pass whose blocking finding is in a class already fixed on this change, or on the fifth failed pass, and on a stop the author closes the PR if one is open, keeps the branch and goes back to the plan.

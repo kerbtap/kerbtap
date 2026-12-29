@@ -1,8 +1,8 @@
 # Review contract
 
-Two Codex review briefs: plan review and code review. `scripts/review_brief.py` fills the slots and copies the
+Two Codex review briefs: plan review and code review. `review_brief.py` in this folder fills the slots and copies the
 Source section of the proposal into the brief without changes. Nobody writes a brief by hand. The spec is
-`openspec/specs/review/spec.md` (REV-001 to REV-010).
+`openspec/specs/review/spec.md` (the REV requirements).
 
 A pass 1 brief is `## plan` or `## code`, then `## plan-pass1` or `## code-pass1`, then `## pass1`. A brief for
 any later pass is `## plan` or `## code`, then `## pass2` only. A brief with a question ends with `## question`,
@@ -17,7 +17,7 @@ since the plan review approved them.
 
 You are the plan reviewer for change `{id}`. Do not change files.
 
-Why: the owner approves each plan before the build. Your verdict tells the owner if this plan delivers the source, and only the source.
+Why: the build starts from a plan that passed this review. Your verdict tells the owner if this plan delivers the source, and only the source.
 
 Read these files:
 

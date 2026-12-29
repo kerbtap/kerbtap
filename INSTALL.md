@@ -6,16 +6,17 @@
 |---|---|
 | Claude Code, git | the plugin, its hooks and the tool |
 | Python 3.11+ for the tool, `python3` 3.9+ for the hooks | each hook runs as `python3 <hook>`. `init` and `install-machine` refuse an older `python3` |
-| `codex` | reviews, as the README states |
+| `codex` | the code review and the plan review |
+| Node.js 22.12+ | the plan check, `npx @fission-ai/openspec` |
 | `gh`, authenticated (optional) | pull-request evidence in the Evidence Pack |
 
-## 2. What the README commands do
+## 2. What the commands do
 
 - `pipx install kerbtap`: installs the `kerbtap` tool.
 - `claude plugin marketplace add kerbtap/kerbtap`: adds the plugin marketplace to Claude Code.
 - `claude plugin install kerbtap@kerbtap --scope user`: installs the plugin for every repository on this machine.
 - `kerbtap init .`: installs the project tier into the current repository.
-- `kerbtap doctor`: checks the project gates.
+- `kerbtap doctor`: checks the two commit gates and the git hook.
 - `kerbtap install-machine --marketplace kerbtap/kerbtap`: runs the plugin steps in one command, for the machine tier, and installs both plugins.
 
 The research agent is a second plugin. It uses `pwm` when `pwm` is installed, and `WebSearch` and `WebFetch` when it is not:
@@ -32,17 +33,17 @@ claude plugin install kerbtap-research@kerbtap --scope user
 - In a git work tree, installs a `pre-commit` hook that runs the commit gates on commits made outside Claude Code.
 - Runs the installed gate tests and exits `1` if any fail. Flags: `kerbtap init --help`.
 - Surface `docs/`: the review gate covers `.md` and `.json` under `docs/`. The fact-claim gate is installed, and `docs/sources-ledger.md` is created.
-- Surface code (`src/`, `tests/` or a top-level `.py`): the review gate covers `.py` only with `--review-code`.
+- Surface code (`src/`, `tests/` or a top-level `.py`): `--review-code` adds the folders `src/` and `tests/`, and `.py` files, to the review gate. Without a `docs/` folder, the gate then covers only the `.py` files in `src/` and `tests/`. A top-level script is not covered. With no `docs/` folder and without the flag, `init` installs no review gate.
 
 ## 4. An existing `.claude/` or `CLAUDE.md`
 
 - `init` merges `.claude/settings.json`: it replaces the kerbtap hook entries, keeps your other entries, and saves the old file as `settings.json.governor-backup-<UTC time>`.
-- A changed scaffold file under `.claude/hooks`, `rules`, `agents` or `skills` stops the install and writes nothing. Diff the named files and commit, then use `--force`, which overwrites only those files.
+- A changed scaffold file under `.claude/hooks`, `.claude/git-hooks`, `rules`, `agents` or `skills`, or under `openspec/` (with `--codex`, also `.codex/agents` and `.agents/skills`), stops the install and writes nothing. Diff the named files and commit, then use `--force`, which overwrites only those files.
 - `init` never replaces your `CLAUDE.md`. Run `kerbtap merge-claude-md`: it adds the kerbtap block at the end of the file, keeps a backup, and shows the diff.
 
 ## 5. Check the install
 
-`kerbtap doctor` shows whether each project gate fires as wired, and exits `1` on a broken gate. It does not check a live session: `/hooks` inside Claude Code lists the wired hooks. `claude plugin list` shows `kerbtap@kerbtap`.
+`kerbtap doctor` shows whether the review gate, the doc gate and the git hook fire as wired, and exits `1` when one is broken. It does not check `fact_claim_guard`, `mangled_text_guard` or the machine-wide hooks. In a repository with no review gate, a correct install shows `precommit_review_guard: not installed` and `git adapter: fires (shadow)`, and exits `0`. It does not check a live session: `/hooks` inside Claude Code lists the wired hooks. `claude plugin list` shows `kerbtap@kerbtap`.
 
 ## 6. Upgrade
 

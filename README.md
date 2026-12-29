@@ -14,14 +14,14 @@
 - **Every project works differently.** kerbtap installs one way of working into each repository, so all your projects follow the same process.
 - **Teaching Claude a new project takes too long.** `kerbtap init .` adds the agents, skills and rules in one command.
 - **Claude can ignore the rules you write.** A rule in `CLAUDE.md` is text that Claude can skip. A hook runs before the tool call and refuses the command every time.
-- **Requirements and process change from project to project.** Each change goes through the same stages: spec, plan review, build, code review, done.
+- **Requirements and process change from project to project.** Each change goes through the same stages: spec, plan review, build, code review, done. A routine change skips the plan review, and a typo skips them all.
 
 ## What it does
 
 Once installed, Claude Code in your repository:
-- plans each change before it writes code, and a second model (Codex) reviews the plan and the diff;
-- cannot commit to your reviewed paths until a review is recorded;
-- cannot push to `main`, force-push, `reset --hard` or print a credential;
+- plans each change before it writes code. A second model (Codex) reviews the code, and also the plan when the change is architectural or high-risk;
+- cannot commit to your reviewed paths until it states, with a reason, that the change was reviewed. Each refusal and each statement is logged;
+- cannot push to `main`, run `git push --force` or `git reset --hard`, or print a credential with a command such as `cat .env`;
 - starts each session from the branch, the working tree and the last decision, and ends it with a handoff.
 
 ## Install
@@ -35,7 +35,7 @@ kerbtap init .
 kerbtap doctor
 ```
 
-The plugin adds the agents, the review contract and the machine-wide hooks to every Claude Code session. `kerbtap init` adds the project gates, the skills, `openspec/` and a git `pre-commit` hook to one repository. Reviews need `codex` installed. Details: [INSTALL.md](INSTALL.md).
+The plugin adds the agents, the review contract and the machine-wide hooks to every Claude Code session. `kerbtap init` adds the project gates, the skills, `openspec/` and a git `pre-commit` hook to one repository. Reviews need `codex`, and the plan check needs Node.js 22.12 or later. Details: [INSTALL.md](INSTALL.md).
 
 ## Other agents
 
@@ -47,6 +47,9 @@ Steps and limits: [INSTALL.md](INSTALL.md#10-other-agents).
 ## Limits
 
 - The hooks see only the tool calls of an agent that runs them: Claude Code, Codex, Cursor or Copilot CLI. Outside them, the git `pre-commit` hook runs the commit gates, and `git commit --no-verify` skips that hook. Claude Code turns it off for its own commits while `/ship` or `/steward` watches a pull request.
+- The commit gate does not check that a review took place. It opens when the commit command gives a reason, and it logs the reason.
+- By default the review gate covers the `.md` and `.json` files in `docs/`. `kerbtap init --review-code` adds the folders `src/` and `tests/`, and `.py` files. A file in another folder, such as a top-level script, is not covered. A repository with code and no `docs/` folder has no review gate until you use that flag.
+- The guards read the command, not its effect. The push guard judges a push by the folder where the command starts, so `cd other-repo && git push` can reach `main` there. It does not see a push in a script or a variable. `git push --force-with-lease` and `git push origin +branch` are allowed. The credential guard is a partial list: it refuses `cat .env` and `env`, and allows `gh auth token`.
 - `kerbtap init` stops Claude's edit tools from changing the installed hooks, `.claude/settings.json` and `gate-mode.json`. A shell command, such as a script, can still change these files.
 - In a Claude Code cloud session the plugin does not load, so the machine-wide guards do not run. The project gates run in a session that starts with one repository, and not in a project thread.
 - The skills are procedure, not enforcement: a hook holds the commit, not every stage before it.

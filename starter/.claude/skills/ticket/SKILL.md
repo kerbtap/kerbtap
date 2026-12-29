@@ -1,6 +1,6 @@
 ---
 name: ticket
-description: "Drive one <KEY> ticket through the delivery discipline: verify live state, verify the fix's mechanism, enumerate the failure dimensions, plan (with an independent plan review only for architectural or high-blast-radius work), route the build, self-review, transition the tracker before the commit, run the pre-push battery, then push, open the PR and merge it when its CI checks are green. Use whenever the user says /ticket <KEY>-NNN, asks to work or pick up a ticket, or starts a sprint ticket. This is the authority for everything inside a single ticket."
+description: "Drive one <KEY> ticket through the delivery discipline: verify live state, verify the fix's mechanism, enumerate the failure dimensions, plan (the planner writes an OpenSpec change; `kerbtap review-brief` decides which reviews it gets), build with the builder agent, self-review, run the review gate's review before the commit and the Codex code review before the push, transition the tracker before the commit, run the pre-push battery, then push, open the PR and merge it when its CI checks are green. Use whenever the user says /ticket <KEY>-NNN, asks to work or pick up a ticket, or starts a sprint ticket. This is the authority for everything inside a single ticket."
 ---
 
 <!-- Installed example — this file contains project-specific assumptions. Adapt it to this repository or delete it before relying on it. -->
@@ -15,8 +15,13 @@ naming the later step that consumes it. None is a control — nothing verifies a
 paste is visible in the transcript.
 
 **Weight first.** A typo, a stale path or a one-line correction skips this skill: make the change, show it, batch it
-onto the open branch. Routine work skips §3's independent plan review. A change to a reviewed deliverable, an
-architectural change, a gate, or anything irreversible runs every step.
+onto the open branch. Otherwise the tier sets the work:
+
+- **Tier 1:** architectural work, a gate, a reviewed deliverable, or an action that you cannot undo. Every step runs.
+- **Tier 2:** each other change that this skill runs.
+
+`kerbtap review-brief required plan|code --tier N` names the reviews each tier gets (REV-010). In Codex, the agent
+names have no `kerbtap:` prefix.
 
 ## 1 — Verify, never remember
 
@@ -81,7 +86,8 @@ Decompose. Simplest thing that works first. The plan carries an explicit blocked
 `nothing`, or a decision that is <OWNER>'s. Before promoting a "new risk" into a ticket or a gate, search the project's
 decisions and rules for the general class; a re-discovery folds into what already covers it.
 
-**Send the plan for an independent review only when the work is architectural or high blast radius.** Ask for
+The `kerbtap:planner` agent writes the plan as an OpenSpec change in `openspec/changes/<ID>/`, as `openspec/README.md`
+describes. Run `kerbtap review-brief required plan --tier N`. Exit code 0: the review is necessary, so send the plan to `kerbtap:reviewer`. Exit code 1: skip this review. Exit code 2: stop and report the message. Ask for
 **findings** — severity, the `file:line` proving each, the correction — never "is this ready?". Verify each finding
 against source before acting on it and correct what it names, no more.
 
@@ -95,12 +101,16 @@ Artifact: the recorded plan. §5 dispatches against it.
 
 ## 5 — Build
 
-- **Route by domain** when an agent genuinely owns the work and briefing it costs less than doing it. The reviewer
-  reviews and never authors.
+- **`kerbtap:builder` builds from the plan**, and works only from the planner's plan. The reviewer reviews and never
+  authors. Run one builder at a time on the feature branch. Parallel file-mutating agents each get their own worktree:
+  for a feature branch, create it yourself (`git worktree add -b <branch> <path> <sha>`) and hand the agent the path,
+  because the `isolation: worktree` flag cuts from the default branch.
 - The brief carries §2's matched rows verbatim, and any population as the command and its output, never a list typed
-  from memory. It says "commit locally, hand me the commit", every round.
-- Every file-mutating agent works in its own worktree. Follow up with an agent that has context, never a fresh
-  dispatch. Review what comes back as if a stranger wrote it and re-run at least one binding proof yourself.
+  from memory. It says "commit locally, hand me the commit", every round. Exception: when the change touches a path
+  that `precommit_review_guard.py` names, or `codex` is not installed, the brief says "stage the change, do not commit,
+  and tell me". §6 then reviews the staged change, and the commit comes after it.
+- Follow up with an agent that has context, never a fresh dispatch. Review what comes back as if a stranger wrote it
+  and re-run at least one binding proof yourself.
 - Tests, performance and structured logging ship with the change.
 
 Artifact: the builder's diff and its pasted binding proofs — §6 reviews them; §8 re-runs them.
@@ -110,8 +120,22 @@ Artifact: the builder's diff and its pasted binding proofs — §6 reviews them;
 Every path confirmed, every symbol
 searched, every count beside its population, one mutation per asserted property with its own pasted red.
 
-**A change on the review gate's surface** then gets the reviewer agent's adversarial review. Record the verdict with
-`kerbtap review record` and append the printed `Governor-Review` trailer to the commit message.
+**Before the commit, a change on the review gate's surface** (the paths that `precommit_review_guard.py` names) gets the project's
+`reviewer` agent's adversarial review. In this sequence:
+
+1. Stage the change, and run `kerbtap review package --staged`.
+2. Give the two printed paths to the project's `reviewer` agent. Save its final message in `<verdict.md>`. In Codex, the
+   agent saves the message and returns the path: use that file as `<verdict.md>`.
+3. On `NEEDS-CHANGES`, correct the change, stage it, and start again at step 1.
+4. On `PASS`, run `kerbtap review record --from-message <verdict.md> --verdict PASS --reviewer reviewer`.
+5. Stage the record: `git add .kerbtap/reviews` (`.governor/reviews` in an older install).
+6. Add all the lines of the printed trailer block to the end of the commit message, and commit with
+   `PROJECT_REVIEWED=1 PROJECT_REVIEWED_REASON="<why>"`. Never use this with no review.
+
+**After the last build commit and before the push**, run `kerbtap review-brief required code --tier N`. Exit code 0:
+the review is necessary, so send the committed change to `kerbtap:reviewer`, which runs Codex on the diff against the base. Exit code 1: skip this review. Exit code 2: stop and report the message. When `codex` is not
+installed, the project's `reviewer` agent reviews each staged change before its commit. The plan gets no independent
+review. The pull request says so.
 
 **At the second round returning the same class of finding, go back to §1b.**
 
@@ -134,7 +158,7 @@ rows the diff matches; a matched row deliberately skipped owes an `N/A because�
 |---|---|
 | `.claude/hooks/` | `for t in .claude/hooks/test_*.py; do [ -f "$t" ] \|\| continue; python3 "$t"; done` — paste the suite count. |
 | Source code | The project's test suite — paste the pass count. |
-| A reviewed deliverable | The recorded review: `kerbtap review verify HEAD` after the commit. |
+| A reviewed deliverable | The recorded review, staged in the commit (§6 step 4): `kerbtap review verify HEAD` after the commit. |
 
 Commit with `git commit -F <message-file>`, not a heredoc: an apostrophe in a heredoc breaks the gates' tokenizer, and
 the bypass prefix is then not seen.

@@ -56,9 +56,12 @@ Work in this order, and do not skip step 1.
 ## Output
 
 Return JSON, and nothing else. You hold no file-writing tool; Bash is for reading and running tests.
-The dispatcher saves your output and runs `kerbtap review record --from-message <file> --verdict <V>`,
-which **refuses the record unless your `verdict` field matches the `--verdict` argument**, so the
-field below is what binds your judgement to the commit trailer.
+The dispatcher saves your final message in `<verdict.md>`. On `NEEDS-CHANGES`, nothing is recorded or staged: the
+change is corrected and reviewed again. On `PASS`, the dispatcher runs
+`kerbtap review record --from-message <verdict.md> --verdict PASS --reviewer reviewer`, which **refuses the record
+unless your `verdict` field matches the `--verdict` argument**, so the field below is what binds your judgement to
+the commit trailer. The dispatcher then stages the record with the change (`git add .kerbtap/reviews`, or
+`.governor/reviews` in an older install) and adds all the lines of the printed trailer block to the commit message.
 
 ```json
 {

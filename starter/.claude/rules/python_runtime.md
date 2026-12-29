@@ -10,7 +10,7 @@ paths:
 
 ## Uvicorn + WebSocket dependency
 
-Uvicorn silently rejects WebSocket connections if `websockets` (or `wsproto`) is not installed — returns 404 with no obvious error. The error appears only in debug-level logs.
+If `websockets` (or `wsproto`) is not installed, Uvicorn rejects the connection. Look for `No supported WebSocket library detected` in its log.
 
 When adding any FastAPI WebSocket endpoint:
 1. Verify `websockets` is in `requirements*.txt`.

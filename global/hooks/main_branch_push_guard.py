@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """PreToolUse hook — deny pushes that land on main.
 
-Per feedback_never_build_on_main: ALL work — features, bug fixes, docs —
-goes via branch + PR; nothing is pushed directly to main (post-MVP,
-2026-06-12). The guard denies any push whose target resolves to main:
+ALL work — features, bug fixes, docs — goes via branch + PR; nothing is
+pushed directly to main. The guard denies any push whose target resolves to main:
 
 - explicit: ``git push origin main``, ``git push origin HEAD:main``,
   any ``<ref>:main`` refspec (security audit M4 — the old regex matched
@@ -328,7 +327,7 @@ def main():
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
             "permissionDecisionReason": (
-                "Push targets main. Per feedback_never_build_on_main: ALL work "
+                "Push targets main. ALL work "
                 "(features, bug fixes, docs) goes via branch + PR — a direct "
                 "push to main is a policy violation. Push a feature branch and "
                 "open a PR instead."

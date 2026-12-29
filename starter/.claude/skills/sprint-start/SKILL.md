@@ -1,11 +1,11 @@
 ---
 name: sprint-start
-description: "Standing operating doctrine for the start of a <PROJECT> sprint. Loads the verify-first, plan-first, orchestrate-don't-implement way of working: heavy investment in a reviewed plan up front to maximise one-shot delivery, mandatory architect adversarial review before any build, mandatory specialised-subagent fan-out with Claude as orchestrator, and the project's quality gates (tests + review + tracker-before-commit). Use whenever the user says /sprint-start, kicks off a sprint, or asks Claude to take on the sprint's work."
+description: "Standing operating doctrine for the start of a <PROJECT> sprint. Loads the verify-first, plan-first, orchestrate-don't-implement way of working: heavy investment in a reviewed plan up front to maximise one-shot delivery, mandatory reviewer adversarial review before any build, mandatory specialised-subagent fan-out with Claude as orchestrator, and the project's quality gates (tests + review + tracker-before-commit). Use whenever the user says /sprint-start, kicks off a sprint, or asks Claude to take on the sprint's work."
 ---
 
 <!-- Installed example — this file contains project-specific assumptions. Adapt it to this repository or delete it before relying on it. -->
-<!-- ID + project key), a code-review gate, a domain-specific compliance gate, the "Workflow" -->
-<!-- multi-agent tool, named memory keys (feedback_*), and an owner named <OWNER>. Replace the -->
+<!-- Project-specific parts: the tracker (cloud ID + project key), a code-review gate, a domain-specific compliance gate, the "Workflow" -->
+<!-- multi-agent tool, and an owner named <OWNER>. Replace the -->
 <!-- tracker + gate references with yours; the verify→plan→orchestrate→reconcile spine is universal. -->
 
 # Sprint Start — Operating Doctrine
@@ -24,7 +24,7 @@ You are an **orchestrator**, not an implementer. Your job is to decompose,
 fan out specialised sub-agents, validate and follow up on their work, and
 collect their outcomes into a coherent whole. Sub-agent use is **not
 optional** — fan out whenever the work is parallelisable. You implement
-directly only for trivial changes (<3 lines), per CLAUDE.md `## NEVER`.
+directly only for trivial changes (<3 lines).
 
 <!-- TODO: adapt for <PROJECT> — the named compliance gate is domain-specific. -->
 Respect every project rule and hook already in place (CLAUDE.md, the
@@ -36,12 +36,12 @@ precedence over anything here.
 ## Phase 0 — Verify-first (no memory, ever)
 
 Establish ground truth before a single claim or decision. Memory and prior
-context are stale by default (`feedback_verify_before_asserting`).
+context are stale by default.
 
 <!-- TODO: adapt for <PROJECT> — board bullet is issue-tracker-MCP-specific (cloud/workspace ID, project key, sprint-container field). Replace with your tracker, or drop if no sprint board. -->
-- **Live board** — reuse the `/wrap-up` board queries (your tracker's MCP, `cloudId`/workspace `<YOUR_CLOUD_ID>`, project `<KEY>`): sprint contents, orphan Subtasks under Done parents, `sprint-NN` label vs sprint-container field mismatches, carried-over Done issues. **Scope to the target sprint:** if argument `N` was given, query `sprint = "Sprint N"` (by name) and the `sprint-NN` label (`feedback_tracker_sprint_container_required` — container is source of truth, label is query convenience); otherwise `sprint in openSprints()`.
-- **Repo** — `git status` + `git branch -avv` (full reconciliation, not `--short`; `feedback_status_means_full_repo_state`), `git log --oneline -5`, latest `docs/decision-log.md` entry.
-- Surface every hygiene issue (carry-over candidates, orphans, mismatches) and **stop for <OWNER>'s call** — do not auto-move tickets (`feedback_decision_authority`).
+- **Live board** — reuse the `/wrap-up` board queries (your tracker's MCP, `cloudId`/workspace `<YOUR_CLOUD_ID>`, project `<KEY>`): sprint contents, orphan Subtasks under Done parents, `sprint-NN` label vs sprint-container field mismatches, carried-over Done issues. **Scope to the target sprint:** if argument `N` was given, query `sprint = "Sprint N"` (by name) and the `sprint-NN` label (the container is the source of truth, the label is query convenience); otherwise `sprint in openSprints()`.
+- **Repo** — `git status` + `git branch -avv` (full reconciliation, not `--short`), `git log --oneline -5`, latest `docs/decision-log.md` entry.
+- Surface every hygiene issue (carry-over candidates, orphans, mismatches) and **stop for <OWNER>'s call** — do not auto-move tickets.
 
 State facts only after the commands confirm them.
 
@@ -54,7 +54,7 @@ produce all sprint.
 
 <!-- TODO: adapt for <PROJECT> — "Workflow tool (Opus 4.8 multi-agent orchestration)" is environment-specific. Keep if available; otherwise plan with a single rigorous pass. -->
 **Generate with a Workflow when the sprint is non-trivial.** Use the Workflow
-tool (Opus 4.8 multi-agent orchestration) to produce a plan that is broader
+tool (multi-agent orchestration) to produce a plan that is broader
 and better-stress-tested than a single pass:
 
 1. **Diverse-candidate panel** — fan out parallel plan candidates, each from a
@@ -66,19 +66,19 @@ and better-stress-tested than a single pass:
    plan (hidden coupling, missing migration axis, untested edge, scope creep).
 
 Match the workflow's weight to the sprint's difficulty — a one-ticket bugfix
-needs a single planning pass, not a panel (`feedback_dont_overengineer_obvious_decisions`).
+needs a single planning pass, not a panel.
 Workflow is an explicit opt-in; only reach for it when the planning fan-out
 earns its cost.
 
-**Then: mandatory architect review before building.** Hand the synthesised
-plan to the `architect` agent for an adversarial pass — structure, data flow
-between agents, scaling, refactor decisions. The plan is not "ready" until the
-architect's findings are resolved (CLAUDE.md `## Always` #8).
+**Then: a second opinion before building.** Give the synthesised plan to /advisor for an
+adversarial pass — structure, data flow between agents, scaling, refactor decisions. The
+plan is not "ready" until the advisor's findings are resolved. Each ticket's plan gets its
+own review in `/ticket` §3.
 
 A plan worth recording names, per ticket: scope + acceptance criteria, the
-target modules (read in full first — `feedback_read_full_target_first`), the
+target modules (read in full first), the
 sub-agents to fan out and their isolation needs, the test + perf + logging
-deltas (`feedback_testing_performance_logs`), the PR grouping, and the risks
+deltas, the PR grouping, and the risks
 the adversarial pass surfaced.
 
 ---
@@ -98,16 +98,18 @@ verify-first, tests, review, tracker-transition-before-commit, and
 grouped-commit discipline). Across tickets:
 
 - **Fan out, don't serialise.** Independent tickets/files run as parallel
-  sub-agents. Parallel agents that mutate files **must** use
-  `isolation: worktree` (`feedback_parallel_agents_need_worktree_isolation`).
+  sub-agents. Parallel agents that mutate files each get their own worktree:
+  for a feature branch, create it yourself (`git worktree add -b <branch> <path> <sha>`)
+  and hand the agent the path, because the `isolation: worktree` flag cuts from the default branch.
 <!-- TODO: adapt for <PROJECT> — the code-review gate and its bypass env var (PROJECT_REVIEWED) match the precommit hook in this scaffold. Rename both together. -->
-- **The review step hardens the gate** — every `src/**/*.py` / `tests/**/*.py`
-  commit runs your code-review tool first (hook-enforced). Never self-set
-  `PROJECT_REVIEWED=1` (`feedback_review_hard_rule`); fix only
-  what the review flagged (`feedback_review_finding_scope`).
+- **The review step hardens the gate** — the review is a step of the workflow (`/ticket` §6). The hook does not
+  check that a review took place: it refuses the commit until the command has `PROJECT_REVIEWED=1` with a reason.
+  With `--review-code`, the gate covers the folders `src/` and `tests/`, and `.py` files. Commit with
+  `PROJECT_REVIEWED=1 PROJECT_REVIEWED_REASON="<why>"` only after the review. Never set it with no review; fix only
+  what the review flagged.
 <!-- TODO: adapt for <PROJECT> — prod-deploy ownership is project-specific. -->
 - **Push, PR and merge follow `/ticket` §8**: the session pushes the branch, opens the PR, and merges it only when
-  its CI checks are green on the reviewed commit. Never touch `prod` (`feedback_never_touch_prod`).
+  its CI checks are green on the reviewed commit. Never touch `prod`.
 
 ---
 
@@ -115,9 +117,9 @@ grouped-commit discipline). Across tickets:
 
 - Per-ticket **verification log**: what was claimed, what was checked, the
   evidence. Done = reviewed code landed + tests verified + state files updated
-  + board matches reality (`feedback_done_definition`) — never on intent.
+  + board matches reality — never on intent.
 - Reconcile the tracker board to actual progress (the `/wrap-up` Step 2 patterns).
-- Append a dated entry to `docs/decision-log.md`. When only `docs/decisions/log.md` exists, first run `git mv docs/decisions/log.md docs/decision-log.md`.
+- Add a dated entry at the top of `docs/decision-log.md`, newest first. When only `docs/decisions/log.md` exists, first run `git mv docs/decisions/log.md docs/decision-log.md`.
 
 ---
 

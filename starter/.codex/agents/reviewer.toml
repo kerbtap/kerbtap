@@ -17,9 +17,10 @@ You build the review brief from the contract, run Claude Code on it and return t
 
 ## A commit that the review gate refuses
 
-1. Run `kerbtap review package --staged`. It prints the path of the diff and the path of the manifest.
-2. Write a prompt file: "Follow `.claude/agents/reviewer/SKILL.md`. The diff is at `<path>`. The manifest is at `<path>`." Run the plan review command of step 4 above on it, and save the output to a file.
-3. Run `kerbtap review record --from-message <file> --verdict PASS|NEEDS-CHANGES --reviewer reviewer` with the verdict of Claude Code. Return the trailer that it prints.
+The session that asks for this review makes the package. It gives you the path of the diff and the path of the manifest. It also records the verdict.
+
+1. Write a prompt file: "Follow `.claude/agents/reviewer/SKILL.md`. The diff is at `<path>`. The manifest is at `<path>`." Run the plan review command of step 4 above on it, and save the output to a file. Do not change the output.
+2. Return the path of that file, the verdict and the findings. Record nothing and stage nothing.
 
 ## Report
 

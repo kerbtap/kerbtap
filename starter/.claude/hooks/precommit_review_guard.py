@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-# Adapted for kerbtap from the starter template (starter/.claude/hooks/ is the
-# pristine copy). Review target re-pointed from Python source to the configured
-# guarded surface; env var renamed; switched to "deny" mode. Scope resolution,
-# command parsing and the bypass predicate moved to commit_scope.py.
 """PreToolUse hook — block git commits of guarded files without review.
 
 Any commit touching a guarded file — the surface is configured by
@@ -205,9 +201,9 @@ def main() -> None:
         f"Commit touches {len(files)} guarded file(s): "
         f"{sample}{more}. Run an adversarial review ({REVIEWER_AGENT} agent) of the "
         f"change and read the result BEFORE committing, then record the verdict: "
-        f"`kerbtap review record --review-output <verdict.json> "
+        f"`kerbtap review record --from-message <verdict.md> "
         f"--verdict PASS --reviewer {REVIEWER_AGENT}` writes a content-addressed artifact and "
-        f"prints a `Governor-Review` trailer — append that trailer to the commit message "
+        f"prints a `Governor-Review` trailer block — append all of its lines to the commit message "
         f"so the Evidence Pack can resolve the review to the bytes that were reviewed. "
         f"That trailer is an integrity-checked record, not proof an independent reviewer "
         f"ran: the party it describes can author it. This gate does not check the "

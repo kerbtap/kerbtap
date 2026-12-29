@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreToolUse hook — soft-block large inline python/node scripts.
+"""PreToolUse hook — deny large inline python/node scripts.
 
 Trivial one-liners (version checks, short prints) pass through. A `-c`/`-e`
 argument longer than 150 chars or containing a newline is denied. So is a
@@ -222,8 +222,7 @@ def main():
             "permissionDecision": "deny",
             "permissionDecisionReason": (
                 f"Inline script is {length} chars. "
-                f"Per feedback_no_inline_scripts_ever, anything beyond a trivial "
-                f"one-liner belongs in a test file or script."
+                f"Anything beyond a trivial one-liner belongs in a test file or script."
             ),
         }
     }

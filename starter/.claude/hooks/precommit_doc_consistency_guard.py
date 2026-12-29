@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-# Adapted for kerbtap from the starter template (starter/.claude/hooks/ is the
-# pristine copy). Env var renamed; TRACKED_PATHS filled with this repo's canonical
-# living docs. Scope resolution, command parsing and the bypass predicate moved to
-# commit_scope.py.
-"""PreToolUse hook — block git commits touching a canonical living doc without a
+"""PreToolUse hook — warn on git commits touching a canonical living doc without a
 consistency pass first.
 
 kerbtap's canonical living docs are read as current truth by every later
@@ -14,22 +10,18 @@ longer matches, a section that contradicts the one below it. Nothing surfaces
 that at runtime, so it accumulates until a session reasons from a doc that has
 been wrong for weeks.
 
-This hook makes `/verify-claims doc-pass` a precondition of the commit rather
-than a good intention. Commits touching none of the tracked docs are unaffected
+This hook warns when a commit lands without `/verify-claims doc-pass`, so the pass is
+more than a good intention. Commits touching none of the tracked docs are unaffected
 — the hook exits silently.
 
-Bypass:
-    PROJECT_DOC_REVIEWED=1 PROJECT_DOC_REVIEWED_REASON="<why>" git commit -m "..."
-    optional: PROJECT_DOC_REVIEWED_UNTIL=YYYY-MM-DDTHH:MM:SSZ
-
-A bypass with no reason, a past or unreadable expiry, or a gate-log line that cannot be
-written is refused. Each deny and each bypass is one line in ``<state folder>/gate-log/``.
+The gate always warns and never denies. Each warning is one ``shadow-deny`` line in
+``<state folder>/gate-log/``. It has no bypass.
 
 Record: after the pass, ``kerbtap doc-pass record <doc>...`` stores the blob hash of
 each passed doc in ``<main worktree>/<state folder>/doc-pass/records.jsonl``. The commit is
-allowed with no bypass when every tracked doc in it has a record of the blob that lands
-(``commit_scope.landing_blob``). The allowance is one ``clear`` line in the gate log; if
-that line cannot be written the gate denies.
+clear when every tracked doc in it has a record of the blob that lands
+(``commit_scope.landing_blob``). A clear commit is one ``clear`` line in the gate log; a doc
+edited after its record gets a warning.
 
 The hook does NOT validate that the pass actually happened — that is a
 self-attestation pattern, the same one ``precommit_review_guard.py`` uses. A record
@@ -37,8 +29,8 @@ proves the operator ran the record command on the bytes that land, and no more.
 
 The claim this gate carries is "a living doc was swept for decay" — a different
 claim from its neighbour's "a deliverable was adversarially reviewed". They share
-``commit_scope`` for scope and keep separate bypass names, so neither token can
-open the other's gate.
+``commit_scope`` for scope. This gate has no bypass, so a doc sweep cannot open
+the review gate.
 """
 
 from __future__ import annotations

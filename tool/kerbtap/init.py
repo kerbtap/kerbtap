@@ -44,7 +44,7 @@ from kerbtap.claude_md import MergeError, block_body, governor_block, merge_brie
 from kerbtap.git_hook import GitHookError
 from kerbtap.git_hook import install as git_hook_install
 from kerbtap.hook_python import hook_python_problem
-from kerbtap.settings_merge import DENY_SENTENCE, SettingsMergeError, load_settings, merge_hooks, write_settings
+from kerbtap.settings_merge import DENY_SENTENCE, HOOKS_SENTENCE, SettingsMergeError, load_settings, merge_hooks, write_settings
 from kerbtap.state import state_name
 
 logger = logging.getLogger("kerbtap.init")
@@ -465,10 +465,8 @@ def _settings_json(prefix: str, gates: set[str]) -> str:
         + "\n        ]\n      }"
     )
     comment = (
-        f"Per-repo hook wiring installed by `kerbtap init`. Generic safety hooks live in "
-        f"~/.claude/hooks and apply to every project automatically — do not re-wire them here. "
-        f"Bypass env vars: {prefix}_REVIEWED, {prefix}_DOC_REVIEWED, "
-        f"{prefix}_CLAIM_VERIFIED. {DENY_SENTENCE}"
+        f"Per-repo hook wiring installed by `kerbtap init`. {HOOKS_SENTENCE} "
+        f"Bypass env vars: {prefix}_REVIEWED, {prefix}_CLAIM_VERIFIED. {DENY_SENTENCE}"
     )
     permissions = json.dumps({"deny": list(GATE_DENY_RULES)}, indent=2).replace("\n", "\n  ")
     return (

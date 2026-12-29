@@ -4,7 +4,7 @@ description: "End-of-session wrap-up for the <PROJECT> project. Runs a complianc
 ---
 
 <!-- Installed example — this file contains project-specific assumptions. Adapt it to this repository or delete it before relying on it. -->
-<!-- ID + project key, a custom "Sprint" field), and a domain-specific compliance gate. Replace -->
+<!-- Project-specific parts: the tracker (cloud ID + project key), a custom "Sprint" field, and a domain-specific compliance gate. Replace -->
 <!-- the tracker queries, drop the compliance/document-consistency rows if your project has no -->
 <!-- such gate, and keep the Eval → Reconcile → Decision-log → Checklist flow. -->
 
@@ -21,7 +21,7 @@ Before starting the eval, gather live project state by running these commands:
 3. `git log --oneline -5`
 4. `grep -r "TODO\|FIXME" --include="*.py" --include="*.ts" --include="*.tsx" -l 2>/dev/null || echo "none found"`
 <!-- TODO: adapt for <PROJECT> — step 5 below is issue-tracker-MCP-specific (cloud/workspace ID, project key, a custom Sprint field). Replace with your issue tracker's queries, or delete if you don't track sprints. -->
-5. **Issue-tracker board state** (read-only, via your tracker's MCP — `cloudId`/workspace `<YOUR_CLOUD_ID>`, project `<KEY>`). If the MCP is disconnected, skip with the note "MCP disconnected — board sync row defaults AMBER" and surface the reconnect ask in Step 5. If connected, run all three:
+5. **Issue-tracker board state** (read-only, via your tracker's MCP — `cloudId`/workspace `<YOUR_CLOUD_ID>`, project `<KEY>`). If the MCP is disconnected, skip with the note "MCP disconnected — board sync row defaults AMBER" and surface the reconnect ask in Step 4. If connected, run all three:
    - `project = <KEY> AND sprint in openSprints() ORDER BY rank` — current sprint contents (key, status, story points, parent, sprint-container field).
    - `project = <KEY> AND issuetype = Subtask AND status != Done AND parent in (project = <KEY> AND status = Done AND sprint in openSprints())` — orphan Subtasks under Done parents (the pattern that blocks Complete-Sprint).
    - `project = <KEY> AND labels in ("sprint-NN") AND sprint is EMPTY` (substitute the active sprint number) — tickets carrying the sprint label but missing the actual sprint-container field.
@@ -49,20 +49,20 @@ Flag any **RED** area as **PRIORITY** before proceeding.
 <!-- TODO: adapt for <PROJECT> — entire section assumes issue-tracker sprint mechanics + project memory keys. Rewrite for your tracker or remove. -->
 If the board sync row in Step 1 is AMBER or RED, drill into the discrepancy and produce a proposal. Common patterns and the canonical fix:
 
-- **Orphan Subtasks under Done parents** (blocks `Complete Sprint` in the tracker UI). Propose: bulk-transition each Subtask → Done with a status comment naming the parent's commit hash. Per `feedback_tracker_update_before_commit`, the comment + transition pair must land before any related code commit.
+- **Orphan Subtasks under Done parents** (blocks `Complete Sprint` in the tracker UI). Propose: bulk-transition each Subtask → Done with a status comment naming the parent's commit hash. The comment + transition pair must land before any related code commit.
 - **Tickets in the sprint container but still To Do at wrap-up time, with no commits referencing them** → flag as carry-over candidates for the next sprint. Do NOT auto-move; surface for the owner's call.
 - **Tickets touched by commits this session but not transitioned in the tracker** (the smart-commit close keyword was missing from the commit body) → propose transition to Done + status comment with the commit hash.
-- **`sprint-NN` label set but the sprint-container field null** — locked convention `feedback_tracker_sprint_container_required` says the container is the source of truth, the label is query convenience. Propose an edit to set the container.
+- **`sprint-NN` label set but the sprint-container field null** — The container is the source of truth; the label is query convenience. Propose an edit to set the container.
 - **Historical Epics still in To Do when they describe completed work** → propose bulk transition.
 - **Template-starter Bugs** (no SP, no description, no assignee) sitting in an active sprint → propose deletion (UI-only — the tracker MCP may not expose delete).
 
-If the MCP was disconnected during Step 0, list the queries the owner would run after reconnecting and skip to Step 3.
+If the MCP was disconnected during Live context, list the queries the owner would run after reconnecting and skip to Step 3.
 
-Do not act on any proposal yet — they land in Step 4 (checklist) for confirmation per `feedback_decision_authority`.
+Do not act on any proposal yet — they land in Step 4, and Step 5 confirms them.
 
 ## Step 3 — Decision log
 
-Always produce this step, regardless of scope. Format as a dated entry and append to `docs/decision-log.md`. When only `docs/decisions/log.md` exists, first run `git mv docs/decisions/log.md docs/decision-log.md`. Create the file (and parent directories) if neither exists.
+Always produce this step, regardless of scope. Add a dated entry at the top of `docs/decision-log.md`, newest first. When only `docs/decisions/log.md` exists, first run `git mv docs/decisions/log.md docs/decision-log.md`. Create the file (and parent directories) if neither exists.
 
 ```
 ## YYYY-MM-DD

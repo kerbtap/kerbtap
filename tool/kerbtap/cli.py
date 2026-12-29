@@ -46,14 +46,14 @@ def _configure_logging(verbose: bool) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="kerbtap",
-        description="Generate a six-component AI SDLC Evidence Pack (7A) from a git repository.",
+        description="Install and check the kerbtap gates, record reviews and write the Evidence Pack.",
     )
     parser.add_argument("--version", action="version", version=f"kerbtap {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     ini = sub.add_parser(
         "init",
-        help="Install the kerbtap scaffold into a repository. One command, no TODO markers.",
+        help="Install the kerbtap scaffold into a repository. One command. Fill the project sections of `CLAUDE.md` after it.",
     )
     ini.add_argument(
         "repo_path",
@@ -90,7 +90,7 @@ def build_parser() -> argparse.ArgumentParser:
     ini.add_argument(
         "--review-code",
         action="store_true",
-        help="Put src/, tests/ and .py on the review gate. Omitted by default.",
+        help="Add the folders `src/` and `tests/`, and `.py` files, to the review gate. A file in another folder is not covered. Omitted by default.",
     )
     ini.add_argument(
         "--codex",
@@ -116,7 +116,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     doc = sub.add_parser(
         "doctor",
-        help="Run each project gate on a violating and a harmless probe and report whether it fires.",
+        help="Run each commit gate on a violating and a harmless probe and report whether it fires. The edit hooks `fact_claim_guard` and `mangled_text_guard` are not checked.",
     )
     doc.add_argument(
         "repo_path",
@@ -253,7 +253,7 @@ def build_parser() -> argparse.ArgumentParser:
     rec.add_argument(
         "--reviewer",
         default="architect",
-        help="Reviewer label recorded in the trailer (default: architect).",
+        help="Reviewer label recorded in the trailer (default: architect). An install passes `--reviewer reviewer`.",
     )
     rec.add_argument(
         "--repo",
@@ -412,7 +412,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
     if result.surfaces.code:
         surfaces.append("code review on" if result.surfaces.review_code else "code review off (opt in with --review-code)")
     print(f"Installed the kerbtap scaffold into {result.repo}")
-    print(f"  bypass prefix   {result.prefix}_REVIEWED, {result.prefix}_DOC_REVIEWED, ...")
+    print(f"  bypass prefix   {result.prefix}_REVIEWED, {result.prefix}_CLAIM_VERIFIED")
     print(f"  surfaces        {', '.join(surfaces)}")
     print(f"  files           {len(result.installed)} installed, {len(result.overwritten)} overwritten, "
           f"{len(result.unchanged)} already current")
@@ -445,10 +445,13 @@ def _cmd_init(args: argparse.Namespace) -> int:
         print("                  Merge it in with: kerbtap merge-claude-md")
     # When enforcement starts is not obvious, and getting it wrong strands a new repository:
     # the review gate works from the very first commit because it reads the staged diff.
-    print(
-        "\nEnforcement begins on this repository's first commit: the pre-commit review guard "
-        "checks staged\nfiles, including in a brand-new repository."
-    )
+    if "precommit_review_guard.py" in result.dropped:
+        print("\nNo review gate is installed: add docs/, or use --review-code.")
+    else:
+        print(
+            "\nEnforcement begins on this repository's first commit: the pre-commit review guard "
+            "checks staged\nfiles, including in a brand-new repository."
+        )
     _init_machine_step()
     return 0
 

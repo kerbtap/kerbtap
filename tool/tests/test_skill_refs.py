@@ -82,7 +82,7 @@ def test_installed_tree_has_no_dangling_references(tmp_path: Path) -> None:
 
 def test_vendored_ticket_skill_carries_no_governor_specifics() -> None:
     text = (REPO / "starter/.claude/skills/ticket/SKILL.md").read_text(encoding="utf-8")
-    for word in (r"GOV-", r"\bCodex\b", r"docs/business-plan", r"PREFER_DOGFOOD", r"\barchitect\b"):
+    for word in (r"GOV-", r"docs/business-plan", r"PREFER_DOGFOOD", r"\barchitect\b"):
         assert not re.search(word, text), word
 
 

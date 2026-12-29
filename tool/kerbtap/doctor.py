@@ -210,21 +210,25 @@ def _is_shadow(repo: Path, gate: str) -> bool:
         return False
 
 
-def _probe_adapter(repo: Path) -> str:
+def _probe_adapter(repo: Path, review_installed: bool = True) -> str:
     adapter = repo / ".claude" / "git-hooks" / "pre_commit.py"
+    gate = "precommit_review_guard" if review_installed else "precommit_doc_consistency_guard"
     try:
         with tempfile.TemporaryDirectory(prefix="governor-doctor-") as tmp:
             probe = Path(tmp)
             _make_probe_repo(probe)
-            _stage(probe, _review_probe_path(repo))
+            _stage(probe, _violating_path(repo, gate))
             proc = subprocess.run(
                 ["python3", str(adapter)],
                 capture_output=True, text=True, timeout=TIMEOUT_SECONDS, cwd=probe,
                 env=_env(), check=False,
             )
-    except (_ProbeError, subprocess.SubprocessError, OSError) as exc:
+    except (_ProbeError, subprocess.SubprocessError, OSError, UnicodeDecodeError) as exc:
         logger.error("doctor probe of the git adapter crashed: %s", exc)
         return CRASHED
+    if not review_installed and proc.returncode == 0:
+        warned = any(line.startswith(SHADOW_WARNINGS) for line in proc.stderr.splitlines())
+        return f"{FIRES} (shadow)" if warned else SILENT
     return {1: FIRES, 0: SILENT}.get(proc.returncode, CRASHED)
 
 
@@ -272,6 +276,7 @@ def run_doctor(repo: Path) -> tuple[list[str], int]:
     repo = Path(top).resolve()
     lines: list[str] = []
     broken = False
+    review_installed = True
     for gate in GATES:
         command = hook_command(f"{gate}.py")
         try:
@@ -295,6 +300,8 @@ def run_doctor(repo: Path) -> tuple[list[str], int]:
         )
         lines.append(f"{gate}: {result}{shadow}")
         broken |= result not in (FIRES, NOT_INSTALLED)
+        if gate == GATES[0]:
+            review_installed = result != NOT_INSTALLED
     if all(line.endswith(f": {NOT_INSTALLED}") for line in lines):
         logger.error("doctor: no gate wired and no gate hook file in %s", repo)
         return [f"no kerbtap install found at {repo}"], 1
@@ -307,10 +314,10 @@ def run_doctor(repo: Path) -> tuple[list[str], int]:
         logger.error("doctor cannot read the git hook: %s", exc)
         installed = False
     if installed:
-        result = _probe_adapter(repo)
+        result = _probe_adapter(repo, review_installed)
         logger.info("doctor: git adapter -> %s", result)
         lines.append(f"git adapter: {result}")
-        broken |= result != FIRES
+        broken |= not result.startswith(FIRES)
     else:
         lines.append("git adapter: not installed")
     return lines, 1 if broken else 0

@@ -81,7 +81,7 @@ Then `/verify-claims` (mode `pre-draft`) checks the ledger, not the finished pro
 3. Build a tight review prompt of the shape below.
 4. Dispatch via `Agent(subagent_type="<your-review-subagent>", prompt=<the prompt>)`. Do not invoke it as a re-entrant slash command — that re-enters the slash command and hangs.
 5. Receive structured output. If the reviewer returns prose instead of the schema, re-prompt requesting the schema.
-6. Apply the result. For `pre-draft`: draft on top of the verified facts; carry every `unknown` verdict to the final prose with an inline uncertainty marker. For `post-draft`: revise the draft per `rewrite_guidance`. For `doc-pass`: fix the flagged refs/counts, then run `kerbtap doc-pass record <doc>...` on the passed docs and stage them. The doc gate then allows the commit with no bypass; a doc edited after the record is denied.
+6. Apply the result. For `pre-draft`: draft on top of the verified facts; carry every `unknown` verdict to the final prose with an inline uncertainty marker. For `post-draft`: revise the draft per `rewrite_guidance`. For `doc-pass`: fix the flagged refs/counts, then run `kerbtap doc-pass record <doc>...` on the passed docs and stage them. The doc gate then gives no warning; a doc edited after the record gets a warning.
 
 ### Prompt template
 
@@ -165,7 +165,7 @@ If the review tool flags `missing_coverage` items — claims that should have be
 - Submitting an incomplete claim list. Include every state assertion the response will make, even ones that feel obvious.
 - Leaving an evidence row blank. If you cannot name a file/command/issue-tracker source, the evidence is `unknown` — and the claim has to carry an inline uncertainty marker in the final prose. Don't silently drop the claim.
 - Treating `unknown` as a soft confirmation. It is not.
-- Generalizing the reviewer's findings beyond the claims it ruled on (per `feedback_review_finding_scope`).
+- Generalizing the reviewer's findings beyond the claims it ruled on.
 - Writing prose that re-introduces an unverified claim that wasn't in the submitted list (the failure mode returns through the back door).
 - Dispatching with `--write` for review work. This skill is read-only — pass that explicitly in the review prompt.
 
@@ -179,13 +179,3 @@ If the review tool flags `missing_coverage` items — claims that should have be
 
 <!-- TODO: adapt for <PROJECT> — references a decision log, which may not exist in your project. -->
 Coding-only sessions: zero cost (skill not invoked). Synthesis-heavy sessions: 2–5 invocations is typical. See your decision log for the projection rationale.
-
-## Bite history
-
-<!-- TODO: adapt for <PROJECT> — this section is a worked example of how the discipline -->
-<!-- was rolled out incrementally (in small "bites"). Keep it as a template for your own -->
-<!-- changelog, or delete and start fresh. The ticket refs / eval paths are illustrative. -->
-- **Bite 1** — this skill body, three modes, opt-in.
-- **Bite 2** — a `precommit_doc_consistency_guard.py` that soft-blocks commits to canonical living docs unless a `DOC_REVIEWED=1` bypass env var is set.
-- **Bite 3** — eval set + measurement harness at `data/eval/verify-claims-eval.jsonl` and `scripts/dev/run_verify_claims_eval.py`. A small corpus over six failure-mode classes (`pr_state`, `branch_state`, `test_count`, `deploy_state`, `file_existence`, `function_behavior`, `schema_state`). The live baseline run is gated behind `--live --allow-token-spend`; metrics land in your decision log. Disputed (first-pass `confirmed`) records are re-run at a higher reasoning level via `--adjudicate`.
-- **Bite 4** — claim ledger procedure (this section above). Forces the claim ↔ evidence conversion point into the open while the answer is still editable. Discipline is enforced by the skill body and the eval, not by a shell hook (per `feedback_hooks_stay_boring`).

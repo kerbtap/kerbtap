@@ -10,7 +10,7 @@ A change goes in `openspec/changes/<ID>/`. `<ID>` is the ticket ID.
 - `specs/<capability>/spec.md` starts with `## ADDED Requirements`. Each requirement has one `SHALL`, a `Verification:` line, and at least one `#### Scenario:` with `WHEN` and `THEN`. The review brief refuses a requirement with more than one `SHALL`.
 - `tasks.md` lists the tasks as `- [ ] N. text`. It ends with a `## Files` section. The section lists each path that the change touches, one backticked path per `- ` bullet, with the change's own `openspec/changes/<ID>/` included. A path that ends in `/` covers each path below it. The reviewer's `scope` check compares this list with the branch diff.
 
-`openspec/specs/review/spec.md` is the review contract (REV-001 to REV-010). Do not edit it.
+`openspec/specs/review/spec.md` is the review contract (the REV requirements). Do not edit it.
 
 ## Check a change
 
